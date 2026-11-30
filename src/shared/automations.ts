@@ -611,7 +611,11 @@ function prVariables(note = ''): VariableInfo[] {
         { name: 'pr.title', description: `The title of the pull request${note}` },
         { name: 'pr.url', description: `The web address of the pull request${note}` },
         { name: 'pr.repo', description: `The repository of the pull request, for example acme/api${note}` },
-        { name: 'pr.draft', description: `"true" for a draft pull request${note}` }
+        { name: 'pr.draft', description: `"true" for a draft pull request${note}` },
+        {
+            name: 'pr.summary',
+            description: `One sentence about the pull request${note}. The agent of the repository writes it when the run starts. This takes a few seconds`
+        }
     ];
 }
 

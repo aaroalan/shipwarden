@@ -828,13 +828,40 @@ export class AutomationEngine {
     }
 
     /**
-     * The variables that need a request: the failed checks of a pull request, with the paths of their saved logs, and
-     * the details of the task of a worktree. They load only when a text of the automation uses them.
+     * The variables that need a request: the failed checks of a pull request, with the paths of their saved logs, the
+     * details of the task of a worktree, and the summary of a pull request. They load only when a text of the
+     * automation uses them.
      */
     private async extraVariables(context: EngineContext, automation: Automation, event: AutomationEvent): Promise<Record<string, string | undefined>> {
-        const task = await this.linkedTaskVariables(context, automation, event);
-        const checks = await this.checkVariables(automation, event);
-        return { ...task, ...checks };
+        const [task, checks, summary] = await Promise.all([
+            this.linkedTaskVariables(context, automation, event),
+            this.checkVariables(automation, event),
+            this.summaryVariables(automation, event)
+        ]);
+        return { ...task, ...checks, ...summary };
+    }
+
+    /**
+     * The "pr.summary" variable: one sentence from the agent of the repository. The cache keeps the sentence for each
+     * commit, so a second run on the same commit does not ask the agent again. A failure does not stop the run. The
+     * variable then stays empty.
+     */
+    private async summaryVariables(automation: Automation, event: AutomationEvent): Promise<Record<string, string>> {
+        const pr = event.pr;
+        if (!pr || !event.worktreePath || !usesVariable(automation, 'pr.summary')) return {};
+        const worktree = event.worktreePath;
+        try {
+            const result = await queryClient.fetchQuery({
+                queryKey: [...keyRoots.pullRequestSummary, worktree, pr.number, pr.headSha ?? null],
+                queryFn: () =>
+                    api.ask.draft({ id: crypto.randomUUID(), worktree, kind: 'pullRequestSummary', pullRequest: { title: pr.title, body: pr.body } }),
+                staleTime: Number.POSITIVE_INFINITY
+            });
+            return { 'pr.summary': result.text };
+        } catch (error) {
+            console.warn(`[automations] "${automation.name}" did not get the summary of the pull request: ${errorText(error)}`);
+            return {};
+        }
     }
 
     /** The variables of the task of the worktree. A failure does not stop the run. The variables then stay empty. */

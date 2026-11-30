@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
     cleanDraft,
+    cleanSummary,
     commitDraftPrompt,
     DEFAULT_DRAFT_SETTINGS,
     normalizeDraftSettings,
     normalizeRepoDraftSettings,
     pullRequestDraftPrompt,
+    pullRequestSummaryPrompt,
     resolveDraftSettings
 } from './drafts';
 import { normalizeSettings } from './settings';
@@ -78,5 +80,29 @@ describe('cleanDraft', () => {
         expect(cleanDraft(text)).toBe(text);
         const twoBlocks = '```ts\na\n```\n\nText\n\n```ts\nb\n```';
         expect(cleanDraft(twoBlocks)).toBe(twoBlocks);
+    });
+});
+
+describe('pull request summary', () => {
+    it('asks for one sentence with the title, the description, and the diff', () => {
+        const git = { branch: 'feature', base: 'origin/main', commits: ['Change a'], stat: ' a.txt | 1 +', diff: '+two' };
+        const prompt = pullRequestSummaryPrompt({ title: 'Add a sign-out button', body: 'Users can sign out.', git });
+        expect(prompt).toContain('Write one sentence');
+        expect(prompt).toContain('merges the branch "feature" into origin/main');
+        expect(prompt).toContain('Add a sign-out button');
+        expect(prompt).toContain('Users can sign out.');
+        expect(prompt).toContain('+two');
+    });
+
+    it('works without the git data', () => {
+        const prompt = pullRequestSummaryPrompt({ title: 'Add a sign-out button' });
+        expect(prompt).not.toContain('merges the branch');
+        expect(prompt).not.toContain('The diff');
+    });
+
+    it('keeps the first line of the answer, without a fence and without quotes', () => {
+        expect(cleanSummary('```\n"Adds a sign-out button."\n```')).toBe('Adds a sign-out button.');
+        expect(cleanSummary('\n“Adds a button.”\n\nMore text.')).toBe('Adds a button.');
+        expect(cleanSummary('   ')).toBe('');
     });
 });
