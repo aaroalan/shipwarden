@@ -523,6 +523,7 @@ export function AutomationEditor({ initial, previousId, imported, repos, repoLab
                                         <ConditionEditor
                                             value={draft.conditions?.when}
                                             variables={triggerVariables(trigger)}
+                                            repos={draft.binding.repos?.length ? draft.binding.repos : repos}
                                             onChange={when => setConditions({ when })}
                                         />
                                     </div>
