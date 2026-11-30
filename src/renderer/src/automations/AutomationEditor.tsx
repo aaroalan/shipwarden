@@ -462,6 +462,7 @@ export function AutomationEditor({ initial, previousId, imported, repos, repoLab
                                 trigger={trigger}
                                 agents={agents}
                                 secrets={secretNames}
+                                repos={draft.binding.repos?.length ? draft.binding.repos : repos}
                                 required
                                 onChange={actions => change({ actions })}
                             />

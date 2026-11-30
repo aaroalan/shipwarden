@@ -58,7 +58,7 @@ import {
     type WorktreePlace
 } from '@shared/automation-events';
 import type { AgentUpdate } from '@shared/agents';
-import type { BranchSummary, MergedPullRequest, RepoRef } from '@shared/github';
+import type { BranchSummary, MergedPullRequest, RepoRef, RequestedReviewer } from '@shared/github';
 import type { NotificationSettings } from '@shared/notifications';
 import { linkMatchesTask, pickCollection, type StartStatusResult, type Task, type TaskLink, type TaskPerson, type TaskSource } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
@@ -71,6 +71,7 @@ import { findFreshTask, taskQueryKeys, type CachedDetail } from '../components/t
 import { collectionsQueryOptions } from '../components/tasks/use-task-source';
 import type { DashboardNews } from '../dashboard-store';
 import { ciKeys } from '../github/ci-queries';
+import { requestReviewer } from '../github/pull-request-mutations';
 import { branchStatusKey } from '../github/use-branch-status';
 import { keyRoots, queryClient } from '../query-client';
 import type { OverlapsByRepo } from '../git/overlap-query';
@@ -93,7 +94,7 @@ const QUIET_MS = 10_000;
 export const MERGED_SWEEP_MS = 15 * 60_000;
 
 /** The actions that do not use the worktree of the event. The setting "Remove merged worktrees" does not wait for them. */
-const WORKTREE_FREE_ACTIONS: ReadonlySet<AutomationAction['type']> = new Set(['moveTask', 'notify', 'postMessage', 'queueTask']);
+const WORKTREE_FREE_ACTIONS: ReadonlySet<AutomationAction['type']> = new Set(['moveTask', 'notify', 'postMessage', 'queueTask', 'requestReview']);
 
 /** A worktree of any project, with its repository folder. */
 export interface EnginePlace extends WorktreePlace {
@@ -149,6 +150,29 @@ export interface EngineContext {
 
 function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+/** The name of a reviewer in the run history: "@login" for a user, the name or the slug for a team. */
+function reviewerLabel(reviewer: RequestedReviewer): string {
+    return reviewer.kind === 'team' ? `the team ${reviewer.name ?? reviewer.login}` : `@${reviewer.login}`;
+}
+
+/**
+ * Asks each reviewer for a review of the pull request, one request for each reviewer. A failure for one reviewer (for
+ * example the author of the pull request) does not stop the others. The step fails only when all requests fail.
+ */
+async function requestReviews(target: string | undefined, pr: AutomationEvent['pr'], reviewers: RequestedReviewer[]): Promise<string> {
+    if (!pr) throw new Error('The branch has no open pull request.');
+    if (!target) throw new Error('The worktree does not exist anymore.');
+    const results = await Promise.allSettled(reviewers.map(reviewer => requestReviewer(target, pr, reviewer)));
+    const asked = reviewers.filter((_, index) => results[index].status === 'fulfilled').map(reviewerLabel);
+    const failed = reviewers.flatMap((reviewer, index) => {
+        const result = results[index];
+        return result.status === 'rejected' ? [`${reviewerLabel(reviewer)}: ${errorText(result.reason)}`] : [];
+    });
+    if (asked.length === 0) throw new Error(`GitHub refused the reviewers of #${pr.number}.\n${failed.join('\n')}`);
+    const done = `Asked ${asked.join(', ')} for a review of #${pr.number}.`;
+    return failed.length > 0 ? `${done}\nGitHub refused:\n${failed.join('\n')}` : done;
 }
 
 /** A file name for a note: the characters that a note name does not accept become spaces. */
@@ -949,6 +973,8 @@ export class AutomationEngine {
                 if (busy) throw new Error('An agent is working in the worktree. ShipWarden did not remove it.');
                 return context.actions.removeWorktreeQuietly(event.repoPath, place.worktree, action.deleteBranch === true);
             }
+            case 'requestReview':
+                return requestReviews(place?.worktree.path ?? event.repoPath, event.pr, action.reviewers);
             case 'notify': {
                 const target: NotificationTarget =
                     event.worktreePath && place ? { view: 'worktree', worktreePath: event.worktreePath } : { view: 'automations' };

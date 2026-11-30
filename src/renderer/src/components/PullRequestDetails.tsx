@@ -43,14 +43,17 @@ interface PickerOption {
     /** A hex color without "#", for a label. */
     color?: string;
     detail?: string;
+    /** The heading of the group of the option, for example "Teams". Options without a group show without a heading. */
+    group?: string;
 }
 
 /**
  * A list with a search field. Each click adds or removes one item. The list stays open, so the user can change
- * more than one item.
+ * more than one item. The options with a `group` show under a heading, in the order of the first option of each group.
  */
 function MultiPicker({
     title,
+    searchPlaceholder = 'Filter',
     options,
     selected,
     loading,
@@ -60,6 +63,7 @@ function MultiPicker({
     textTrigger
 }: {
     title: string;
+    searchPlaceholder?: string;
     /** True shows "Add" or "Edit" as the trigger, not an icon. */
     textTrigger?: boolean;
     options: PickerOption[];
@@ -84,14 +88,22 @@ function MultiPicker({
         return () => window.removeEventListener('mousedown', onDown);
     }, [open]);
 
-    // The selected items come first. Each word of the search must be in the label.
+    // In each group, the selected items come first. Each word of the search must be in the label.
     // biome-ignore lint/correctness/useExhaustiveDependencies: The order changes only when the popover opens. Thus an item does not move when the user selects it.
-    const shown = useMemo(() => {
+    const groups = useMemo(() => {
         const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-        return options
-            .filter(option => words.every(word => option.label.toLowerCase().includes(word)))
-            .sort((a, b) => Number(selected.has(b.value)) - Number(selected.has(a.value)));
+        const byGroup = new Map<string, PickerOption[]>();
+        for (const option of options) {
+            if (!words.every(word => option.label.toLowerCase().includes(word))) continue;
+            const key = option.group ?? '';
+            byGroup.set(key, [...(byGroup.get(key) ?? []), option]);
+        }
+        return [...byGroup].map(([label, items]) => ({
+            label,
+            items: items.sort((a, b) => Number(selected.has(b.value)) - Number(selected.has(a.value)))
+        }));
     }, [options, query, open]);
+    const shown = useMemo(() => groups.flatMap(group => group.items), [groups]);
 
     const onKey = (event: KeyboardEvent) => {
         if (event.key === 'ArrowDown') {
@@ -163,7 +175,7 @@ function MultiPicker({
                         <input
                             autoFocus
                             value={query}
-                            placeholder="Filter"
+                            placeholder={searchPlaceholder}
                             spellCheck={false}
                             onChange={event => {
                                 setQuery(event.target.value);
@@ -176,24 +188,32 @@ function MultiPicker({
                         {error && <div className="combobox-empty form-error">{error}</div>}
                         {!error && loading && <div className="combobox-empty">Loading…</div>}
                         {!error && !loading && shown.length === 0 && <div className="combobox-empty">No matches</div>}
-                        {shown.map((option, index) => {
-                            const on = selected.has(option.value);
-                            return (
-                                <div
-                                    key={option.value}
-                                    role="option"
-                                    aria-selected={on}
-                                    className={`combobox-option pr-picker-option${index === active ? ' active' : ''}`}
-                                    onMouseMove={() => setActive(index)}
-                                    onClick={() => onToggle(option.value, !on)}
-                                >
-                                    <span className="pr-picker-check">{on && <Check size={13} strokeWidth={2} />}</span>
-                                    {option.color && <span className="pr-label-dot" style={{ background: `var(--label-${labelIndex(option.label) + 1})` }} />}
-                                    <span className="combobox-label">{option.label}</span>
-                                    {option.detail && <span className="pr-picker-detail">{option.detail}</span>}
-                                </div>
-                            );
-                        })}
+                        {groups.map(group => (
+                            <div key={group.label} role="group" aria-label={group.label || undefined}>
+                                {group.label && <div className="combobox-heading">{group.label}</div>}
+                                {group.items.map(option => {
+                                    const index = shown.indexOf(option);
+                                    const on = selected.has(option.value);
+                                    return (
+                                        <div
+                                            key={option.value}
+                                            role="option"
+                                            aria-selected={on}
+                                            className={`combobox-option pr-picker-option${index === active ? ' active' : ''}`}
+                                            onMouseMove={() => setActive(index)}
+                                            onClick={() => onToggle(option.value, !on)}
+                                        >
+                                            <span className="pr-picker-check">{on && <Check size={13} strokeWidth={2} />}</span>
+                                            {option.color && (
+                                                <span className="pr-label-dot" style={{ background: `var(--label-${labelIndex(option.label) + 1})` }} />
+                                            )}
+                                            <span className="combobox-label">{option.label}</span>
+                                            {option.detail && <span className="pr-picker-detail">{option.detail}</span>}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ))}
                     </div>
                 </div>
             )}
@@ -375,7 +395,9 @@ export function PullRequestMeta({
     const labelled = new Set(shown.labels.map(label => label.name));
 
     const userOptions = (exclude?: string): PickerOption[] => {
-        return (candidates?.users ?? []).filter(user => user.login !== exclude).map(user => ({ value: user.login, label: user.login }));
+        return (candidates?.users ?? [])
+            .filter(user => user.login !== exclude)
+            .map(user => ({ value: user.login, label: user.name ? `${user.login} (${user.name})` : user.login }));
     };
     // Labels and users that the pull request has keep their place in the list, also when the candidate list does not have them.
     const withCurrent = (options: PickerOption[], current: Iterable<string>): PickerOption[] => {
@@ -388,7 +410,13 @@ export function PullRequestMeta({
         for (const item of shown.reviewRequests) {
             if (item.kind === 'team' && !teams.has(item.login)) teams.set(item.login, item.name ?? item.login);
         }
-        return [...teams].map(([slug, name]) => ({ value: `${TEAM_PREFIX}${slug}`, label: name, detail: 'Team' }));
+        return [...teams].map(([slug, name]) => ({ value: `${TEAM_PREFIX}${slug}`, label: name, group: 'Teams' }));
+    };
+    // The headings "Teams" and "Users" show only when the repository has teams.
+    const reviewerOptions = (): PickerOption[] => {
+        const teams = teamOptions();
+        const users = withCurrent(userOptions(pr.author?.login), requestedUsers);
+        return teams.length > 0 ? [...teams, ...users.map(option => ({ ...option, group: 'Users' }))] : users;
     };
     const reviewerOf = (value: string): RequestedReviewer => {
         if (!value.startsWith(TEAM_PREFIX)) return { kind: 'user', login: value };
@@ -423,7 +451,8 @@ export function PullRequestMeta({
                         <MultiPicker
                             textTrigger={card}
                             title="Ask for a review"
-                            options={[...teamOptions(), ...withCurrent(userOptions(pr.author?.login), requestedUsers)]}
+                            searchPlaceholder="Search users and teams"
+                            options={reviewerOptions()}
                             selected={requestedReviewers}
                             loading={!candidates}
                             error={loadError}

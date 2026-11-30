@@ -53,6 +53,16 @@ function actionPhrase(action: AutomationAction): ReactNode {
             );
         case 'removeWorktree':
             return 'remove the worktree';
+        case 'requestReview':
+            return action.reviewers.length > 0 ? (
+                <>
+                    ask{' '}
+                    <b>{action.reviewers.map(reviewer => (reviewer.kind === 'team' ? (reviewer.name ?? reviewer.login) : `@${reviewer.login}`)).join(', ')}</b>{' '}
+                    for a review
+                </>
+            ) : (
+                'ask for a review'
+            );
         case 'notify':
             return 'show a notification';
         case 'postMessage':

@@ -2,6 +2,7 @@ import type { Task } from './tasks';
 import { formatResetIn, PROVIDER_NAMES, usageCrossings, type ProviderUsage, type UsageProvider } from './usage';
 import { AGENT_MODES, isAgentMode, type AgentMode } from './agent-modes';
 import type { AgentWaitKind } from './agents';
+import type { RequestedReviewer } from './github';
 import { pluralize } from './format';
 import {
     ConditionError,
@@ -99,6 +100,7 @@ export type ActionType =
     | 'runHeadless'
     | 'moveTask'
     | 'removeWorktree'
+    | 'requestReview'
     | 'notify'
     | 'postMessage'
     | 'http'
@@ -158,6 +160,11 @@ export type AutomationAction =
     | { type: 'moveTask'; status: string }
     /** Removes the worktree. Git refuses a worktree with changes. With `deleteBranch`, also deletes a merged local branch. */
     | { type: 'removeWorktree'; deleteBranch?: boolean }
+    /**
+     * Asks the users and the teams for a review of the pull request of the worktree branch. GitHub does not ask the
+     * author of the pull request. A team has its slug in `login`.
+     */
+    | { type: 'requestReview'; reviewers: RequestedReviewer[] }
     /** Shows a macOS notification. */
     | { type: 'notify'; title: string; body?: string }
     /**
@@ -313,6 +320,7 @@ export const ACTION_TYPES: { type: ActionType; label: string; description: strin
     { type: 'runHeadless', label: 'Ask an agent', description: 'Runs the agent in print mode. The agent does not change files.' },
     { type: 'moveTask', label: 'Move the task', description: 'Moves the task to a status.' },
     { type: 'removeWorktree', label: 'Remove the worktree', description: 'Removes the worktree. Git refuses a worktree with changes.' },
+    { type: 'requestReview', label: 'Ask for a review', description: 'Asks users or teams to review the pull request.' },
     { type: 'notify', label: 'Show a notification', description: 'Shows a macOS notification.' },
     { type: 'postMessage', label: 'Post to a chat channel', description: 'Posts a message to a chat channel of a task manager, for example ClickUp.' },
     {
@@ -338,6 +346,7 @@ export const ACTION_TRIGGERS: Record<ActionType, readonly TriggerType[]> = {
     runHeadless: ['ci.failed', 'pr.comment', 'pr.conflict', 'pr.merged', 'agent.done', 'agent.needsInput', 'worktree.overlap', 'task.new', 'schedule'],
     moveTask: ['ci.failed', 'pr.comment', 'pr.conflict', 'pr.merged', 'agent.done', 'agent.needsInput', 'worktree.overlap', 'task.new'],
     removeWorktree: ['pr.merged'],
+    requestReview: ['ci.failed', 'pr.comment', 'pr.conflict', 'agent.done', 'agent.needsInput', 'worktree.overlap'],
     notify: [
         'ci.failed',
         'pr.comment',
@@ -408,6 +417,7 @@ const MANUAL_ACTIONS: Record<ActionType, readonly ManualEntity[]> = {
     runHeadless: ['worktree', 'pullRequest', 'task', 'none'],
     moveTask: ['worktree', 'pullRequest', 'task'],
     removeWorktree: ['worktree', 'pullRequest'],
+    requestReview: ['worktree', 'pullRequest'],
     notify: ['worktree', 'pullRequest', 'task', 'none'],
     postMessage: ['worktree', 'pullRequest', 'task', 'none'],
     http: ['worktree', 'pullRequest', 'task', 'none'],
@@ -842,6 +852,11 @@ function normalizeAction(value: unknown, index: number, prefix = '', depth = 0):
         }
         case 'removeWorktree':
             return { type: 'removeWorktree', ...(raw.deleteBranch === true ? { deleteBranch: true } : {}) };
+        case 'requestReview': {
+            const reviewers = normalizeReviewers(raw.reviewers);
+            if (reviewers.length === 0) throw new AutomationError(`${place} needs one or more reviewers.`);
+            return { type: 'requestReview', reviewers };
+        }
         case 'notify': {
             const title = text(raw.title, 200)?.trim();
             if (!title) throw new AutomationError(`${place} needs a title.`);
@@ -906,6 +921,25 @@ function normalizeAction(value: unknown, index: number, prefix = '', depth = 0):
         default:
             throw new AutomationError(`${place} has the type "${String(raw.type ?? '')}". Use one of: ${ACTION_TYPES.map(item => item.type).join(', ')}.`);
     }
+}
+
+/** The most reviewers of one "Ask for a review" action. GitHub accepts at most 15 for one pull request. */
+const MAX_REVIEWERS = 15;
+
+/** Checks the reviewers of a "requestReview" action. It drops an item without a login, and a second copy of an item. */
+function normalizeReviewers(value: unknown): RequestedReviewer[] {
+    const result: RequestedReviewer[] = [];
+    for (const item of Array.isArray(value) ? value : []) {
+        const raw = record(item);
+        const login = text(raw.login, 200)?.trim().replace(/^@/, '');
+        if (!login) continue;
+        const kind = raw.kind === 'team' ? 'team' : 'user';
+        if (result.some(reviewer => reviewer.kind === kind && reviewer.login === login)) continue;
+        const name = kind === 'team' ? text(raw.name, 200)?.trim() : undefined;
+        result.push({ kind, login, ...(name ? { name } : {}) });
+    }
+    if (result.length > MAX_REVIEWERS) throw new AutomationError(`An action can ask ${MAX_REVIEWERS} reviewers at most.`);
+    return result;
 }
 
 function normalizeLimits(value: unknown): AutomationLimits {
@@ -1287,6 +1321,8 @@ export function defaultAction(type: ActionType): AutomationAction {
             return { type, status: 'done' };
         case 'removeWorktree':
             return { type };
+        case 'requestReview':
+            return { type, reviewers: [] };
         case 'notify':
             return { type, title: '' };
         case 'postMessage':
