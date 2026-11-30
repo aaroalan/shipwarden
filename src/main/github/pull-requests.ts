@@ -11,6 +11,7 @@ import {
     type PullRequest,
     type IssueReference,
     type MergedPullRequest,
+    type GitHubTeam,
     type PullRequestCandidates,
     type PullRequestFile,
     type PullRequestFilter,
@@ -113,7 +114,11 @@ export async function fetchMergedBranches(client: GitHubClient, repo: RepoRef, h
     return mapMergedBranches({ repository: { pullRequests: { nodes: searchNodes(data) } } }, headOwner);
 }
 
-/** Returns the users that the user can assign or ask for a review, and the labels of the repository. */
+/**
+ * Returns the users that the user can assign or ask for a review, the teams that can review, and the labels of the repository.
+ * The teams are the teams with access to the repository. A repository of a user has no teams. When GitHub refuses the
+ * list of teams, the list is empty.
+ */
 export async function fetchPullRequestCandidates(client: GitHubClient, repo: RepoRef): Promise<PullRequestCandidates> {
     const query = `query($owner: String!, $name: String!) {
           repository(owner: $owner, name: $name) {
@@ -122,13 +127,19 @@ export async function fetchPullRequestCandidates(client: GitHubClient, repo: Rep
           }
         }`;
     type Node = { login: string; avatarUrl?: string; name?: string | null };
-    const data = await client.graphql<{ repository: { assignableUsers: { nodes: Node[] }; labels: { nodes: GitHubLabel[] } } }>(query, {
-        owner: repo.owner,
-        name: repo.name
-    });
+    const [data, teams] = await Promise.all([
+        client.graphql<{ repository: { assignableUsers: { nodes: Node[] }; labels: { nodes: GitHubLabel[] } } }>(query, {
+            owner: repo.owner,
+            name: repo.name
+        }),
+        client
+            .paginate<{ slug: string; name: string }>(`/repos/${repo.owner}/${repo.name}/teams?per_page=100`, undefined, 300)
+            .then(list => list.map(({ slug, name }): GitHubTeam => ({ slug, name })))
+            .catch((): GitHubTeam[] => [])
+    ]);
     // GitHub sends null or "" when the user has no name.
     const users = data.repository.assignableUsers.nodes.map(({ name, ...user }): GitHubUser => (name ? { ...user, name } : user));
-    return { users, labels: data.repository.labels.nodes };
+    return { users, labels: data.repository.labels.nodes, teams };
 }
 
 const REFERENCE_FIELDS = `__typename
