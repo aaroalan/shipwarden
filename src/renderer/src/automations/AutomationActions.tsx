@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
     ACTION_TYPES,
@@ -20,9 +20,11 @@ import {
 } from '@shared/automations';
 import { unknownFilters } from '@shared/automation-templates';
 import { AGENT_MODES, type AgentMode } from '@shared/agent-modes';
+import type { RequestedReviewer } from '@shared/github';
 import type { AgentDefinition } from '@shared/settings';
 import type { ChatChannel } from '@shared/tasks';
 import { Button, Card, CardBody, Checkbox, Combobox, IconButton, Input, Select, TextArea, sortedGroups } from '../components/ui';
+import { keyRoots } from '../query-client';
 import { errorText } from '../util';
 import { chatChannelsQueryOptions, chatConnectionsQueryOptions } from './chat-queries';
 import { ConditionEditor } from './ConditionEditor';
@@ -34,6 +36,8 @@ interface ListProps {
     agents: AgentDefinition[];
     /** The names of the secrets of the automation. */
     secrets: string[];
+    /** The repositories of the automation. The reviewer picker shows their users and teams. */
+    repos: string[];
     onChange(actions: AutomationAction[]): void;
     /** True for the top list. It must keep one action. A nested list can be empty. */
     required?: boolean;
@@ -42,7 +46,7 @@ interface ListProps {
 }
 
 /** A list of actions: the top list of the automation, or the "then" or "else" list of an "If" action. */
-export function ActionList({ actions, trigger, agents, secrets, onChange, required, prefix = '' }: ListProps) {
+export function ActionList({ actions, trigger, agents, secrets, repos, onChange, required, prefix = '' }: ListProps) {
     const allowed = ACTION_TYPES.filter(item => actionAllowed(item.type, trigger));
     const setAction = (index: number, action: AutomationAction) => onChange(actions.map((item, i) => (i === index ? action : item)));
     const moveAction = (index: number, step: -1 | 1) => {
@@ -66,6 +70,7 @@ export function ActionList({ actions, trigger, agents, secrets, onChange, requir
                     allowed={allowed.map(item => item.type)}
                     agents={agents}
                     secrets={secrets}
+                    repos={repos}
                     onChange={next => setAction(index, next)}
                     onMove={step => moveAction(index, step)}
                     onRemove={() => onChange(actions.filter((_, i) => i !== index))}
@@ -96,6 +101,7 @@ interface ActionProps {
     allowed: ActionType[];
     agents: AgentDefinition[];
     secrets: string[];
+    repos: string[];
     onChange(action: AutomationAction): void;
     onMove(step: -1 | 1): void;
     onRemove(): void;
@@ -194,7 +200,7 @@ function insertAt(field: HTMLTextAreaElement | HTMLInputElement | null, value: s
 }
 
 /** The fields of one action. */
-function ActionFields({ label, first, last, removable, action, trigger, allowed, agents, secrets, onChange, onMove, onRemove }: ActionProps) {
+function ActionFields({ label, first, last, removable, action, trigger, allowed, agents, secrets, repos, onChange, onMove, onRemove }: ActionProps) {
     const info = ACTION_TYPES.find(item => item.type === action.type);
     const promptRef = useRef<HTMLTextAreaElement>(null);
     const id = useId();
@@ -348,6 +354,7 @@ function ActionFields({ label, first, last, removable, action, trigger, allowed,
                         <TemplateWarnings texts={[action.title, action.body ?? '']} trigger={trigger} />
                     </>
                 )}
+                {action.type === 'requestReview' && <RequestReviewFields action={action} repos={repos} onChange={onChange} />}
                 {action.type === 'postMessage' && <PostMessageFields action={action} trigger={trigger} onChange={onChange} />}
                 {action.type === 'http' && <HttpFields action={action} trigger={trigger} secrets={secrets} onChange={onChange} />}
                 {action.type === 'if' && (
@@ -365,6 +372,7 @@ function ActionFields({ label, first, last, removable, action, trigger, allowed,
                                 trigger={trigger}
                                 agents={agents}
                                 secrets={secrets}
+                                repos={repos}
                                 prefix={`${label}.`}
                                 onChange={then => onChange({ ...action, then })}
                             />
@@ -376,6 +384,7 @@ function ActionFields({ label, first, last, removable, action, trigger, allowed,
                                 trigger={trigger}
                                 agents={agents}
                                 secrets={secrets}
+                                repos={repos}
                                 prefix={`${label}.else.`}
                                 onChange={otherwise => {
                                     const { else: _else, ...rest } = action;
@@ -407,6 +416,96 @@ function ActionFields({ label, first, last, removable, action, trigger, allowed,
                 )}
             </CardBody>
         </Card>
+    );
+}
+
+/** The start of the value of a team in the reviewer picker. A login cannot have ":". */
+const TEAM_PREFIX = 'team:';
+
+function reviewerValue(reviewer: RequestedReviewer): string {
+    return reviewer.kind === 'team' ? `${TEAM_PREFIX}${reviewer.login}` : reviewer.login;
+}
+
+interface RequestReviewProps {
+    action: Extract<AutomationAction, { type: 'requestReview' }>;
+    repos: string[];
+    onChange(action: AutomationAction): void;
+}
+
+/**
+ * The reviewer picker of an "Ask for a review" action. It shows the teams and the users of the repositories of the
+ * automation. The lists load when the user first opens the picker. The pull request panel uses the same cache.
+ */
+function RequestReviewFields({ action, repos, onChange }: RequestReviewProps) {
+    const [wanted, setWanted] = useState(false);
+    const results = useQueries({
+        queries: repos.map(repo => ({
+            queryKey: [...keyRoots.pullRequestCandidates, repo],
+            queryFn: () => window.shipwarden.github.pullRequestCandidates(repo),
+            enabled: wanted,
+            staleTime: Number.POSITIVE_INFINITY,
+            refetchInterval: false as const
+        }))
+    });
+    const loading = wanted && results.some(result => result.isPending);
+    // A repository on a host without reviewers fails. Only a failure of all repositories shows.
+    const failed = results.length > 0 && results.every(result => result.isError);
+    const teams = new Map<string, string>();
+    const users = new Map<string, string>();
+    for (const result of results) {
+        for (const team of result.data?.teams ?? []) teams.set(team.slug, team.name);
+        for (const user of result.data?.users ?? []) users.set(user.login, user.name ? `${user.login} (${user.name})` : user.login);
+    }
+    // A selected reviewer that the lists do not have stays in the picker, so the user can remove it.
+    for (const reviewer of action.reviewers) {
+        if (reviewer.kind === 'team' && !teams.has(reviewer.login)) teams.set(reviewer.login, reviewer.name ?? reviewer.login);
+        if (reviewer.kind === 'user' && !users.has(reviewer.login)) users.set(reviewer.login, reviewer.login);
+    }
+    const groups = [
+        { label: 'Teams', items: [...teams].map(([slug, name]) => ({ value: `${TEAM_PREFIX}${slug}`, label: name })) },
+        { label: 'Users', items: [...users].map(([login, label]) => ({ value: login, label })) }
+    ].filter(group => group.items.length > 0);
+    const toggle = (value: string) => {
+        const exists = action.reviewers.some(reviewer => reviewerValue(reviewer) === value);
+        if (exists) {
+            onChange({ ...action, reviewers: action.reviewers.filter(reviewer => reviewerValue(reviewer) !== value) });
+            return;
+        }
+        const reviewer: RequestedReviewer = value.startsWith(TEAM_PREFIX)
+            ? { kind: 'team', login: value.slice(TEAM_PREFIX.length), name: teams.get(value.slice(TEAM_PREFIX.length)) }
+            : { kind: 'user', login: value };
+        onChange({ ...action, reviewers: [...action.reviewers, reviewer] });
+    };
+    const names = action.reviewers.map(reviewer => (reviewer.kind === 'team' ? (reviewer.name ?? reviewer.login) : `@${reviewer.login}`));
+    return (
+        <>
+            <div className="automation-field-grid">
+                <div className="flow-field">
+                    <span className="automation-field-label">Reviewers</span>
+                    <Combobox
+                        value={undefined}
+                        values={action.reviewers.map(reviewerValue)}
+                        groups={groups}
+                        placeholder={names.length > 0 ? names.join(', ') : loading ? 'Loading…' : 'Select users or teams'}
+                        searchPlaceholder="Search users and teams"
+                        aria-label="Reviewers"
+                        disabled={repos.length === 0}
+                        onOpen={() => {
+                            if (failed) {
+                                for (const result of results) void result.refetch();
+                            }
+                            setWanted(true);
+                        }}
+                        onChange={toggle}
+                    />
+                </div>
+            </div>
+            {failed && <div className="form-error">{errorText(results[0].error)}</div>}
+            {repos.length === 0 && <div className="automation-warning">Add a project first. The picker shows the users and the teams of its repositories.</div>}
+            <div className="automation-variables">
+                GitHub does not ask the author of the pull request. The run history shows each reviewer that GitHub refused.
+            </div>
+        </>
     );
 }
 

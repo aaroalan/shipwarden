@@ -122,6 +122,43 @@ describe('normalizeDefinition', () => {
         ).toThrow(AutomationError);
     });
 
+    it('reads the "Ask for a review" action with users and teams', () => {
+        const actions = normalizeDefinition({
+            ...automation(),
+            actions: [
+                {
+                    type: 'requestReview',
+                    reviewers: [
+                        { kind: 'user', login: '@ann' },
+                        { kind: 'team', login: 'core', name: 'Core' },
+                        { kind: 'user', login: 'ann' },
+                        { kind: 'user', login: ' ' }
+                    ]
+                }
+            ]
+        }).actions;
+        expect(actions).toEqual([
+            {
+                type: 'requestReview',
+                reviewers: [
+                    { kind: 'user', login: 'ann' },
+                    { kind: 'team', login: 'core', name: 'Core' }
+                ]
+            }
+        ]);
+        expect(() => normalizeDefinition({ ...automation(), actions: [{ type: 'requestReview', reviewers: [] }] })).toThrow(/needs one or more reviewers/);
+        const tooMany = Array.from({ length: 16 }, (_, index) => ({ kind: 'user', login: `user${index}` }));
+        expect(() => normalizeDefinition({ ...automation(), actions: [{ type: 'requestReview', reviewers: tooMany }] })).toThrow(/15 reviewers at most/);
+    });
+
+    it('allows the "Ask for a review" action only where a pull request can be open', () => {
+        const action = { type: 'requestReview', reviewers: [{ kind: 'user', login: 'ann' }] };
+        expect(normalizeDefinition({ ...automation(), trigger: { type: 'agent.done' }, actions: [action] }).actions).toHaveLength(1);
+        expect(normalizeDefinition({ ...automation(), trigger: { type: 'manual', entity: 'pullRequest' }, actions: [action] }).actions).toHaveLength(1);
+        expect(() => normalizeDefinition({ ...automation(), trigger: { type: 'pr.merged' }, actions: [action] })).toThrow(/cannot follow/);
+        expect(() => normalizeDefinition({ ...automation(), trigger: { type: 'manual', entity: 'task' }, actions: [action] })).toThrow(AutomationError);
+    });
+
     it('asks for a repository for an "Add to the queue" action', () => {
         const rule = automation({ trigger: { type: 'manual', entity: 'task' }, actions: [{ type: 'queueTask' }] });
         expect(bindingProblems(rule, [])).toEqual(['Select a repository.']);

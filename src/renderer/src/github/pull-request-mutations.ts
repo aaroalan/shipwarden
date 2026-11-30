@@ -9,6 +9,7 @@ import type {
     ReactionContent,
     RepoRef,
     RepoTarget,
+    RequestedReviewer,
     ReviewEvent,
     ReviewThread
 } from '@shared/github';
@@ -68,6 +69,17 @@ export async function changePullRequest(target: RepoTarget, pr: PullRequest, cha
     await api().changePullRequest(target, pr.number, change);
     writePullRequest(queryClient, pr, current => changedPullRequest(current, change, knownLabels, viewerOf(queryClient, current)));
     if (change.kind === 'base') await invalidatePullRequest(queryClient, pr.url);
+}
+
+/**
+ * Asks one user or team for a review of a pull request that the caller knows only by its number and address, for
+ * example an automation. A cached copy of the pull request gets the new reviewer. Without a cached copy, nothing loads.
+ */
+export async function requestReviewer(target: RepoTarget, pr: { number: number; url: string }, reviewer: RequestedReviewer): Promise<void> {
+    const change: PullRequestChange = { kind: 'reviewer', reviewer, add: true };
+    await api().changePullRequest(target, pr.number, change);
+    const cached = cachedPullRequest(queryClient, pr.url);
+    if (cached) writePullRequest(queryClient, cached, current => changedPullRequest(current, change, undefined, viewerOf(queryClient, current)));
 }
 
 /** The time between the review and the second load, when the merge state of the first load can be old. */
