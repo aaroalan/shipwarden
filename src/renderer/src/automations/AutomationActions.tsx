@@ -1,6 +1,23 @@
 import { useId, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import {
+    Bell,
+    Bot,
+    ChevronDown,
+    ChevronUp,
+    Globe,
+    ListPlus,
+    MessageCircle,
+    MessageSquareText,
+    MoreHorizontal,
+    MoveRight,
+    OctagonX,
+    Plus,
+    Split,
+    Sparkles,
+    Trash2,
+    UserCheck
+} from 'lucide-react';
 import {
     ACTION_TYPES,
     HTTP_METHODS,
@@ -18,12 +35,13 @@ import {
     type Trigger,
     type VariableInfo
 } from '@shared/automations';
-import { unknownFilters } from '@shared/automation-templates';
+import { describeCondition, unknownFilters } from '@shared/automation-templates';
 import { AGENT_MODES, type AgentMode } from '@shared/agent-modes';
 import type { RequestedReviewer } from '@shared/github';
 import type { AgentDefinition } from '@shared/settings';
 import type { ChatChannel } from '@shared/tasks';
-import { Button, Card, CardBody, Checkbox, Combobox, IconButton, Input, Select, TextArea, sortedGroups } from '../components/ui';
+import { Button, Checkbox, Combobox, IconButton, Input, Select, TextArea, sortedGroups } from '../components/ui';
+import { showContextMenu } from '../components/ContextMenu';
 import { keyRoots } from '../query-client';
 import { errorText } from '../util';
 import { chatChannelsQueryOptions, chatConnectionsQueryOptions } from './chat-queries';
@@ -41,12 +59,12 @@ interface ListProps {
     onChange(actions: AutomationAction[]): void;
     /** True for the top list. It must keep one action. A nested list can be empty. */
     required?: boolean;
-    /** The text before the number of each action, for a nested list. */
-    prefix?: string;
+    /** True for the "then" or "else" list of an "If" action. Its add button reads "Add step". */
+    nested?: boolean;
 }
 
 /** A list of actions: the top list of the automation, or the "then" or "else" list of an "If" action. */
-export function ActionList({ actions, trigger, agents, secrets, repos, onChange, required, prefix = '' }: ListProps) {
+export function ActionList({ actions, trigger, agents, secrets, repos, onChange, required, nested }: ListProps) {
     const allowed = ACTION_TYPES.filter(item => actionAllowed(item.type, trigger));
     const setAction = (index: number, action: AutomationAction) => onChange(actions.map((item, i) => (i === index ? action : item)));
     const moveAction = (index: number, step: -1 | 1) => {
@@ -61,7 +79,6 @@ export function ActionList({ actions, trigger, agents, secrets, repos, onChange,
                 <ActionFields
                     // biome-ignore lint/suspicious/noArrayIndexKey: The actions have no IDs. The index is their place in the list.
                     key={index}
-                    label={`${prefix}${index + 1}`}
                     first={index === 0}
                     last={index === actions.length - 1}
                     removable={!required || actions.length > 1}
@@ -77,22 +94,21 @@ export function ActionList({ actions, trigger, agents, secrets, repos, onChange,
                 />
             ))}
             <Select<ActionType | ''>
-                className="automation-add-action"
-                aria-label="Add an action"
+                className={nested ? 'automation-add-step' : 'automation-add-action'}
+                aria-label={nested ? 'Add a step' : 'Add an action'}
                 value=""
                 options={allowed.map(item => ({ value: item.type, label: item.label }))}
                 onChange={type => {
                     if (type) onChange([...actions, defaultAction(type)]);
                 }}
             >
-                <Plus size={14} /> {prefix ? 'Add an action here' : 'Add an action'}
+                <Plus size={14} /> {nested ? 'Add step' : 'Add action'}
             </Select>
         </>
     );
 }
 
 interface ActionProps {
-    label: string;
     first: boolean;
     last: boolean;
     removable: boolean;
@@ -199,223 +215,362 @@ function insertAt(field: HTMLTextAreaElement | HTMLInputElement | null, value: s
     return value.slice(0, start) + text + value.slice(end);
 }
 
-/** The fields of one action. */
-function ActionFields({ label, first, last, removable, action, trigger, allowed, agents, secrets, repos, onChange, onMove, onRemove }: ActionProps) {
+/** The icon of each action type. */
+const ACTION_ICONS: Record<ActionType, typeof Bot> = {
+    sendToAgent: MessageSquareText,
+    startAgent: Bot,
+    queueTask: ListPlus,
+    runHeadless: Sparkles,
+    moveTask: MoveRight,
+    removeWorktree: Trash2,
+    requestReview: UserCheck,
+    notify: Bell,
+    postMessage: MessageCircle,
+    http: Globe,
+    if: Split,
+    stop: OctagonX
+};
+
+/** A short text about an action for its collapsed card, for example the channel of a message. */
+function actionSummary(action: AutomationAction): string {
+    switch (action.type) {
+        case 'postMessage':
+            return action.channel.name ? `#${action.channel.name}` : '';
+        case 'sendToAgent':
+        case 'startAgent':
+        case 'runHeadless':
+            return action.prompt.split('\n').find(line => line.trim()) ?? '';
+        case 'moveTask':
+            return action.status;
+        case 'notify':
+            return action.title;
+        case 'http':
+            return `${action.method} ${action.url}`;
+        case 'requestReview':
+            return action.reviewers.map(reviewer => (reviewer.kind === 'team' ? (reviewer.name ?? reviewer.login) : `@${reviewer.login}`)).join(', ');
+        case 'stop':
+            return action.reason ?? '';
+        default:
+            return '';
+    }
+}
+
+/** The fields of one action. An "If" action shows as a block with "If", "Then", and "Otherwise". */
+function ActionFields(props: ActionProps) {
+    const { first, last, removable, action, trigger, allowed, onChange, onMove, onRemove } = props;
     const info = ACTION_TYPES.find(item => item.type === action.type);
     const promptRef = useRef<HTMLTextAreaElement>(null);
+    const [collapsed, setCollapsed] = useState(false);
+    const [showFields, setShowFields] = useState(false);
     const id = useId();
+    const Icon = ACTION_ICONS[action.type];
+    const menu = async (anchor: Element) => {
+        const choice = await showContextMenu(
+            [
+                {
+                    label: 'Change the type',
+                    submenu: allowed.map(type => ({
+                        id: `type:${type}`,
+                        label: ACTION_TYPES.find(item => item.type === type)?.label ?? type,
+                        enabled: type !== action.type
+                    }))
+                },
+                { id: 'up', label: 'Move up', enabled: !first },
+                { id: 'down', label: 'Move down', enabled: !last },
+                { type: 'separator' },
+                { id: 'remove', label: 'Remove', danger: true, enabled: removable }
+            ],
+            anchor
+        );
+        if (choice?.startsWith('type:')) onChange(defaultAction(choice.slice(5) as ActionType));
+        if (choice === 'up') onMove(-1);
+        if (choice === 'down') onMove(1);
+        if (choice === 'remove') onRemove();
+    };
+    if (action.type === 'if') return <IfBlock {...props} action={action} onMenu={menu} />;
+    const summary = actionSummary(action);
     return (
-        <Card className={`automation-action${action.type === 'if' ? ' automation-action-if' : ''}`}>
-            <div className="card-header automation-action-head">
-                <span className="automation-action-number">{label}</span>
-                <Select
-                    className="automation-type-select"
-                    aria-label="The type of the action"
-                    value={action.type}
-                    options={allowed.map(type => ({ value: type, label: ACTION_TYPES.find(item => item.type === type)?.label ?? type }))}
-                    onChange={type => onChange(defaultAction(type))}
+        <div className={`automation-action${collapsed ? ' collapsed' : ''}`}>
+            <div className="automation-action-head">
+                <button
+                    type="button"
+                    className="automation-action-toggle"
+                    aria-expanded={!collapsed}
+                    title={info?.description}
+                    onClick={() => setCollapsed(value => !value)}
+                >
+                    <span className="automation-action-icon" aria-hidden="true">
+                        <Icon size={14} strokeWidth={1.8} />
+                    </span>
+                    <span className="automation-action-title">{info?.label}</span>
+                    {collapsed && summary && <span className="automation-action-summary">{summary}</span>}
+                </button>
+                <IconButton label="More" icon={<MoreHorizontal size={16} />} onClick={event => void menu(event.currentTarget)} />
+                <IconButton
+                    label={collapsed ? 'Show the fields' : 'Hide the fields'}
+                    icon={collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+                    onClick={() => setCollapsed(value => !value)}
                 />
-                <span className="automation-action-description">{info?.description}</span>
-                {action.type === 'moveTask' && (
-                    <>
-                        <span className="automation-joiner">to status</span>
-                        <Input
-                            className="automation-status-input"
-                            aria-label="Status"
-                            placeholder="in progress"
-                            value={action.status}
-                            onChange={event => onChange({ ...action, status: event.target.value })}
-                        />
-                    </>
-                )}
-                <div className="automation-action-tools">
-                    {!first && <IconButton size="sm" label="Move up" icon={<ArrowUp size={14} />} onClick={() => onMove(-1)} />}
-                    {!last && <IconButton size="sm" label="Move down" icon={<ArrowDown size={14} />} onClick={() => onMove(1)} />}
-                    <IconButton size="sm" tone="danger" label="Remove the action" icon={<Trash2 size={14} />} disabled={!removable} onClick={onRemove} />
-                </div>
             </div>
-            <CardBody className="automation-action-body">
-                {action.type === 'queueTask' && (
-                    <>
+            {!collapsed && (
+                <div className="automation-action-body">
+                    {action.type === 'moveTask' && (
                         <div className="automation-field-grid">
                             <div className="flow-field">
-                                <span className="automation-field-label">Agent</span>
-                                <Select
-                                    aria-label="Agent"
-                                    value={action.agentId ?? ''}
-                                    options={[{ value: '', label: "The repository's agent" }, ...agents.map(agent => ({ value: agent.id, label: agent.name }))]}
-                                    onChange={agentId => onChange(agentId ? { ...action, agentId } : { type: 'queueTask' })}
-                                />
-                            </div>
-                        </div>
-                        <div className="automation-variables">
-                            The queue starts the task when it has a free place. The agent gets the default task prompt. Set the limit on the Queue page.
-                        </div>
-                    </>
-                )}
-                {(action.type === 'sendToAgent' || action.type === 'startAgent') && (
-                    <div className="automation-field-grid">
-                        {action.type === 'startAgent' && (
-                            <div className="flow-field">
-                                <span className="automation-field-label">Agent</span>
-                                <Select
-                                    aria-label="Agent"
-                                    value={action.agentId ?? ''}
-                                    options={[{ value: '', label: "The repository's agent" }, ...agents.map(agent => ({ value: agent.id, label: agent.name }))]}
-                                    onChange={agentId => onChange({ ...action, agentId: agentId || undefined })}
-                                />
-                            </div>
-                        )}
-                        <div className="flow-field" title={AGENT_MODES.find(item => item.mode === action.mode)?.description}>
-                            <span className="automation-field-label">Mode</span>
-                            <Select<AgentMode | ''>
-                                aria-label="Mode"
-                                value={action.mode ?? ''}
-                                options={[{ value: '', label: 'Default agent setting' }, ...AGENT_MODES.map(item => ({ value: item.mode, label: item.label }))]}
-                                onChange={mode => {
-                                    const { mode: _mode, ...rest } = action;
-                                    onChange(mode ? { ...rest, mode } : rest);
-                                }}
-                            />
-                        </div>
-                        {action.type === 'startAgent' && trigger.type !== 'task.new' && !(trigger.type === 'manual' && trigger.entity === 'task') && (
-                            <div className="flow-field">
-                                <label className="automation-field-label" htmlFor={`${id}-branch`}>
-                                    Branch
+                                <label className="automation-field-label" htmlFor={`${id}-status`}>
+                                    Status
                                 </label>
                                 <Input
-                                    id={`${id}-branch`}
-                                    mono
-                                    placeholder="automation/{{date}}-{{time}}"
-                                    value={action.branch ?? ''}
-                                    onChange={event => onChange({ ...action, branch: event.target.value || undefined })}
+                                    id={`${id}-status`}
+                                    placeholder="in progress"
+                                    value={action.status}
+                                    onChange={event => onChange({ ...action, status: event.target.value })}
                                 />
                             </div>
-                        )}
-                    </div>
-                )}
-                {'prompt' in action && (
-                    <>
-                        <div className="automation-prompt-box">
-                            <div className="automation-prompt-head">Prompt</div>
-                            <textarea
-                                ref={promptRef}
-                                className="automation-prompt"
-                                aria-label="Prompt"
-                                value={action.prompt}
-                                spellCheck={false}
-                                placeholder="The prompt. Click a variable below to insert it."
-                                onChange={event => onChange({ ...action, prompt: event.target.value })}
-                            />
-                            <VariableHint
-                                trigger={trigger}
-                                onInsert={variable => onChange({ ...action, prompt: insertAt(promptRef.current, action.prompt, variable) })}
-                            />
                         </div>
-                        <TemplateWarnings texts={[action.prompt]} trigger={trigger} />
-                    </>
-                )}
-                {action.type === 'sendToAgent' && action.mode && (
-                    <div className="automation-variables">
-                        A new agent starts in this mode. A running Claude Code agent changes to it before the prompt. Other running agents cannot change their
-                        mode, so the run fails.
-                    </div>
-                )}
-                {action.type === 'runHeadless' && (
-                    <Checkbox
-                        label={'Save the answer as a file in the Scratch Pad folder "Automations"'}
-                        checked={!!action.saveNote}
-                        onChange={checked => onChange({ ...action, saveNote: checked || undefined })}
-                    />
-                )}
-                {action.type === 'removeWorktree' && (
-                    <Checkbox
-                        label="Also delete the local branch when it is merged"
-                        checked={!!action.deleteBranch}
-                        onChange={checked => onChange({ ...action, deleteBranch: checked || undefined })}
-                    />
-                )}
-                {action.type === 'notify' && (
-                    <>
-                        <div className="automation-inline">
-                            <span className="automation-field">
-                                <label htmlFor={`${id}-title`}>Title</label>
-                                <Input id={`${id}-title`} value={action.title} onChange={event => onChange({ ...action, title: event.target.value })} />
-                            </span>
-                            <span className="automation-field">
-                                <label htmlFor={`${id}-text`}>Text</label>
-                                <Input
-                                    id={`${id}-text`}
-                                    value={action.body ?? ''}
-                                    onChange={event => onChange({ ...action, body: event.target.value || undefined })}
+                    )}
+                    {action.type === 'queueTask' && (
+                        <>
+                            <div className="automation-field-grid">
+                                <div className="flow-field">
+                                    <span className="automation-field-label">Agent</span>
+                                    <Select
+                                        aria-label="Agent"
+                                        value={action.agentId ?? ''}
+                                        options={[
+                                            { value: '', label: "The repository's agent" },
+                                            ...props.agents.map(agent => ({ value: agent.id, label: agent.name }))
+                                        ]}
+                                        onChange={agentId => onChange(agentId ? { ...action, agentId } : { type: 'queueTask' })}
+                                    />
+                                </div>
+                            </div>
+                            <div className="automation-variables">
+                                The queue starts the task when it has a free place. The agent gets the default task prompt. Set the limit on the Queue page.
+                            </div>
+                        </>
+                    )}
+                    {(action.type === 'sendToAgent' || action.type === 'startAgent') && (
+                        <div className="automation-field-grid">
+                            {action.type === 'startAgent' && (
+                                <div className="flow-field">
+                                    <span className="automation-field-label">Agent</span>
+                                    <Select
+                                        aria-label="Agent"
+                                        value={action.agentId ?? ''}
+                                        options={[
+                                            { value: '', label: "The repository's agent" },
+                                            ...props.agents.map(agent => ({ value: agent.id, label: agent.name }))
+                                        ]}
+                                        onChange={agentId => onChange({ ...action, agentId: agentId || undefined })}
+                                    />
+                                </div>
+                            )}
+                            <div className="flow-field" title={AGENT_MODES.find(item => item.mode === action.mode)?.description}>
+                                <span className="automation-field-label">Mode</span>
+                                <Select<AgentMode | ''>
+                                    aria-label="Mode"
+                                    value={action.mode ?? ''}
+                                    options={[
+                                        { value: '', label: 'Default agent setting' },
+                                        ...AGENT_MODES.map(item => ({ value: item.mode, label: item.label }))
+                                    ]}
+                                    onChange={mode => {
+                                        const { mode: _mode, ...rest } = action;
+                                        onChange(mode ? { ...rest, mode } : rest);
+                                    }}
                                 />
-                            </span>
+                            </div>
+                            {action.type === 'startAgent' && trigger.type !== 'task.new' && !(trigger.type === 'manual' && trigger.entity === 'task') && (
+                                <div className="flow-field">
+                                    <label className="automation-field-label" htmlFor={`${id}-branch`}>
+                                        Branch
+                                    </label>
+                                    <Input
+                                        id={`${id}-branch`}
+                                        mono
+                                        placeholder="automation/{{date}}-{{time}}"
+                                        value={action.branch ?? ''}
+                                        onChange={event => onChange({ ...action, branch: event.target.value || undefined })}
+                                    />
+                                </div>
+                            )}
                         </div>
-                        <TemplateWarnings texts={[action.title, action.body ?? '']} trigger={trigger} />
-                    </>
-                )}
-                {action.type === 'requestReview' && <RequestReviewFields action={action} repos={repos} onChange={onChange} />}
-                {action.type === 'postMessage' && <PostMessageFields action={action} trigger={trigger} onChange={onChange} />}
-                {action.type === 'http' && <HttpFields action={action} trigger={trigger} secrets={secrets} onChange={onChange} />}
-                {action.type === 'if' && (
-                    <>
-                        <ConditionEditor
-                            value={action.condition}
-                            variables={triggerVariables(trigger)}
-                            emptyText="No condition: the 'then' actions always run."
-                            onChange={condition => onChange({ ...action, condition: condition ?? { all: [] } })}
-                        />
-                        <div className="automation-branch">
-                            <div className="automation-branch-title">Then</div>
-                            <ActionList
-                                actions={action.then}
-                                trigger={trigger}
-                                agents={agents}
-                                secrets={secrets}
-                                repos={repos}
-                                prefix={`${label}.`}
-                                onChange={then => onChange({ ...action, then })}
-                            />
-                        </div>
-                        <div className="automation-branch">
-                            <div className="automation-branch-title">Else</div>
-                            <ActionList
-                                actions={action.else ?? []}
-                                trigger={trigger}
-                                agents={agents}
-                                secrets={secrets}
-                                repos={repos}
-                                prefix={`${label}.else.`}
-                                onChange={otherwise => {
-                                    const { else: _else, ...rest } = action;
-                                    onChange(otherwise.length > 0 ? { ...rest, else: otherwise } : rest);
-                                }}
-                            />
-                        </div>
-                    </>
-                )}
-                {action.type === 'stop' && (
-                    <>
-                        <div className="automation-inline">
-                            <span className="automation-field">
-                                <label htmlFor={`${id}-reason`}>Reason</label>
-                                <Input
-                                    id={`${id}-reason`}
-                                    placeholder="Optional. The run history shows it."
-                                    value={action.reason ?? ''}
-                                    onChange={event => onChange({ ...action, reason: event.target.value || undefined })}
+                    )}
+                    {'prompt' in action && (
+                        <>
+                            <div className="automation-prompt-box">
+                                <FieldHead label="Prompt" showFields={showFields} onToggleFields={() => setShowFields(value => !value)} />
+                                <textarea
+                                    ref={promptRef}
+                                    className="automation-prompt"
+                                    aria-label="Prompt"
+                                    value={action.prompt}
+                                    spellCheck={false}
+                                    placeholder="The prompt. Select Insert field to add a field from the trigger."
+                                    onChange={event => onChange({ ...action, prompt: event.target.value })}
                                 />
-                            </span>
+                                {showFields && (
+                                    <VariableHint
+                                        trigger={trigger}
+                                        onInsert={variable => onChange({ ...action, prompt: insertAt(promptRef.current, action.prompt, variable) })}
+                                    />
+                                )}
+                            </div>
+                            <TemplateWarnings texts={[action.prompt]} trigger={trigger} />
+                        </>
+                    )}
+                    {action.type === 'sendToAgent' && action.mode && (
+                        <div className="automation-variables">
+                            A new agent starts in this mode. A running Claude Code agent changes to it before the prompt. Other running agents cannot change
+                            their mode, so the run fails.
                         </div>
+                    )}
+                    {action.type === 'runHeadless' && (
                         <Checkbox
-                            label="Mark the run as failed"
-                            checked={!!action.fail}
-                            onChange={checked => onChange({ ...action, fail: checked || undefined })}
+                            label={'Save the answer as a file in the Scratch Pad folder "Automations"'}
+                            checked={!!action.saveNote}
+                            onChange={checked => onChange({ ...action, saveNote: checked || undefined })}
                         />
-                    </>
-                )}
-            </CardBody>
-        </Card>
+                    )}
+                    {action.type === 'removeWorktree' && (
+                        <Checkbox
+                            label="Also delete the local branch when it is merged"
+                            checked={!!action.deleteBranch}
+                            onChange={checked => onChange({ ...action, deleteBranch: checked || undefined })}
+                        />
+                    )}
+                    {action.type === 'notify' && (
+                        <>
+                            <div className="automation-inline">
+                                <span className="automation-field">
+                                    <label htmlFor={`${id}-title`}>Title</label>
+                                    <Input id={`${id}-title`} value={action.title} onChange={event => onChange({ ...action, title: event.target.value })} />
+                                </span>
+                                <span className="automation-field">
+                                    <label htmlFor={`${id}-text`}>Text</label>
+                                    <Input
+                                        id={`${id}-text`}
+                                        value={action.body ?? ''}
+                                        onChange={event => onChange({ ...action, body: event.target.value || undefined })}
+                                    />
+                                </span>
+                            </div>
+                            <TemplateWarnings texts={[action.title, action.body ?? '']} trigger={trigger} />
+                        </>
+                    )}
+                    {action.type === 'requestReview' && <RequestReviewFields action={action} repos={props.repos} onChange={onChange} />}
+                    {action.type === 'postMessage' && <PostMessageFields action={action} trigger={trigger} onChange={onChange} />}
+                    {action.type === 'http' && <HttpFields action={action} trigger={trigger} secrets={props.secrets} onChange={onChange} />}
+                    {action.type === 'stop' && (
+                        <>
+                            <div className="automation-inline">
+                                <span className="automation-field">
+                                    <label htmlFor={`${id}-reason`}>Reason</label>
+                                    <Input
+                                        id={`${id}-reason`}
+                                        placeholder="Optional. The run history shows it."
+                                        value={action.reason ?? ''}
+                                        onChange={event => onChange({ ...action, reason: event.target.value || undefined })}
+                                    />
+                                </span>
+                            </div>
+                            <Checkbox
+                                label="Mark the run as failed"
+                                checked={!!action.fail}
+                                onChange={checked => onChange({ ...action, fail: checked || undefined })}
+                            />
+                        </>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** The head of a prompt or a message: the label, the button that shows the fields, and more buttons. */
+function FieldHead({
+    label,
+    showFields,
+    onToggleFields,
+    children
+}: {
+    label: string;
+    showFields: boolean;
+    onToggleFields(): void;
+    children?: React.ReactNode;
+}) {
+    return (
+        <div className="automation-prompt-head">
+            <span>{label}</span>
+            <span className="automation-prompt-tools">
+                <Button variant="ghost" size="sm" className="automation-link-button" aria-pressed={showFields} onClick={onToggleFields}>
+                    <span className="automation-braces">{'{ }'}</span> Insert field
+                </Button>
+                {children}
+            </span>
+        </div>
+    );
+}
+
+/** An "If" action: the condition, the "then" steps, and the "otherwise" steps. */
+function IfBlock({
+    action,
+    trigger,
+    agents,
+    secrets,
+    repos,
+    removable,
+    onChange,
+    onRemove,
+    onMenu
+}: ActionProps & { action: Extract<AutomationAction, { type: 'if' }>; onMenu(anchor: Element): void }) {
+    return (
+        <div className="automation-if">
+            <div className="automation-if-head">
+                <span className="automation-if-tag">If</span>
+                <div className="automation-if-condition">
+                    <ConditionEditor
+                        value={action.condition}
+                        variables={triggerVariables(trigger)}
+                        emptyText="No condition: the 'then' steps always run."
+                        onChange={condition => onChange({ ...action, condition: condition ?? { all: [] } })}
+                    />
+                </div>
+                <IconButton
+                    label="More"
+                    icon={<MoreHorizontal size={16} />}
+                    title={describeCondition(action.condition)}
+                    onClick={event => onMenu(event.currentTarget)}
+                />
+                <IconButton size="md" tone="danger" label="Remove the If action" icon={<Trash2 size={14} />} disabled={!removable} onClick={onRemove} />
+            </div>
+            <div className="automation-if-body">
+                <div className="automation-branch-title then">Then</div>
+                <ActionList
+                    actions={action.then}
+                    trigger={trigger}
+                    agents={agents}
+                    secrets={secrets}
+                    repos={repos}
+                    nested
+                    onChange={then => onChange({ ...action, then })}
+                />
+                <div className="automation-branch-title">Otherwise</div>
+                <ActionList
+                    actions={action.else ?? []}
+                    trigger={trigger}
+                    agents={agents}
+                    secrets={secrets}
+                    repos={repos}
+                    nested
+                    onChange={otherwise => {
+                        const { else: _else, ...rest } = action;
+                        onChange(otherwise.length > 0 ? { ...rest, else: otherwise } : rest);
+                    }}
+                />
+            </div>
+        </div>
     );
 }
 
@@ -522,6 +677,7 @@ interface PostMessageProps {
 function PostMessageFields({ action, trigger, onChange }: PostMessageProps) {
     const messageRef = useRef<HTMLTextAreaElement>(null);
     const [preview, setPreview] = useState(false);
+    const [showFields, setShowFields] = useState(false);
     const connections = useQuery(chatConnectionsQueryOptions());
     const list = connections.data ?? [];
     const connectionId = action.connectionId ?? (list.length === 1 ? list[0].id : undefined);
@@ -588,17 +744,11 @@ function PostMessageFields({ action, trigger, onChange }: PostMessageProps) {
                 <div className="automation-warning">No task manager has chat channels. Add a ClickUp connection in Settings › Task managers.</div>
             )}
             <div className="automation-prompt-box">
-                <div className="automation-prompt-head with-tabs">
-                    <span>Message</span>
-                    <div className="markdown-editor-tabs" role="tablist" aria-label="Message view">
-                        <button type="button" role="tab" aria-selected={!preview} className={preview ? '' : 'on'} onClick={() => setPreview(false)}>
-                            Write
-                        </button>
-                        <button type="button" role="tab" aria-selected={preview} className={preview ? 'on' : ''} onClick={() => setPreview(true)}>
-                            Preview
-                        </button>
-                    </div>
-                </div>
+                <FieldHead label="Message" showFields={showFields} onToggleFields={() => setShowFields(value => !value)}>
+                    <Button variant="ghost" size="sm" aria-pressed={preview} onClick={() => setPreview(value => !value)}>
+                        {preview ? 'Write' : 'Preview'}
+                    </Button>
+                </FieldHead>
                 {preview ? (
                     <MessagePreview message={action.message} />
                 ) : (
@@ -608,19 +758,22 @@ function PostMessageFields({ action, trigger, onChange }: PostMessageProps) {
                         aria-label="Message"
                         value={action.message}
                         spellCheck={false}
-                        placeholder="The message, in Markdown. Click a variable below to insert it."
+                        placeholder="The message, in Markdown."
                         onChange={event => onChange({ ...action, message: event.target.value })}
                     />
                 )}
-                <VariableHint
-                    trigger={trigger}
-                    onInsert={variable => {
-                        // A variable goes into the text, so the text shows again.
-                        setPreview(false);
-                        onChange({ ...action, message: insertAt(messageRef.current, action.message, variable) });
-                    }}
-                />
+                {showFields && (
+                    <VariableHint
+                        trigger={trigger}
+                        onInsert={variable => {
+                            // A variable goes into the text, so the text shows again.
+                            setPreview(false);
+                            onChange({ ...action, message: insertAt(messageRef.current, action.message, variable) });
+                        }}
+                    />
+                )}
             </div>
+            <div className="automation-hint">Select Insert field to add a field from the trigger. Markdown works.</div>
             <TemplateWarnings texts={[action.message]} trigger={trigger} />
         </>
     );

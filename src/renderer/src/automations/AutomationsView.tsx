@@ -1,7 +1,34 @@
-import { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, ChevronDown, ChevronLeft, FolderOpen, MoreHorizontal, Pencil, Play, Plus, Upload, X, Zap } from 'lucide-react';
+import { useEffect, useState, type ComponentType } from 'react';
+import {
+    ArrowUpRight,
+    Bot,
+    Check,
+    ChevronDown,
+    CircleX,
+    Clock,
+    Files,
+    FlaskConical,
+    FolderOpen,
+    Gauge,
+    GitBranch,
+    GitMerge,
+    GitPullRequest,
+    Hourglass,
+    LoaderCircle,
+    MessageSquare,
+    MoreHorizontal,
+    Play,
+    Plus,
+    SlidersHorizontal,
+    SquareCheck,
+    TriangleAlert,
+    Upload,
+    X,
+    Zap
+} from 'lucide-react';
 import {
     AUTOMATION_TEMPLATES,
+    actsOnWorktrees,
     automationFromTemplate,
     bindingProblems,
     DEFAULT_AUTOMATION_SETTINGS,
@@ -25,11 +52,13 @@ import {
     type AutomationTemplate,
     type RunStatus
 } from '@shared/automations';
+import { pluralize } from '@shared/format';
 import type { AppSettings } from '@shared/settings';
 import { confirmDialog } from '../components/ConfirmDialog';
-import { Age, Button, ButtonGroup, Chip, IconButton, PageHeader, Switch, type ChipTone } from '../components/ui';
+import { EmptyState } from '../components/EmptyState';
+import { Age, Button, ButtonGroup, cx, FilterField, IconButton, Switch } from '../components/ui';
 import { showContextMenu } from '../components/ContextMenu';
-import { SettingsGroup, SettingsRow } from '../components/settings-ui';
+import { SettingsRow } from '../components/settings-ui';
 import { radioGroupKeys } from '../components/keyboard';
 import { useUsage } from '../usage-query';
 import { errorText } from '../util';
@@ -48,27 +77,6 @@ const HISTORY_SIZE = 60;
 
 /** The number that the token field shows when the user turns the limit on. */
 export const DEFAULT_DAILY_TOKENS = 5_000_000;
-
-const RUN_STATUS_LABELS: Record<RunStatus, string> = {
-    pending: 'Waiting for approval',
-    held: 'Waiting',
-    running: 'Running',
-    done: 'Done',
-    failed: 'Failed',
-    skipped: 'Skipped',
-    'dry-run': 'Dry run'
-};
-
-/** The tone of the chip of each run status. */
-const RUN_STATUS_TONES: Record<RunStatus, ChipTone> = {
-    pending: 'warning',
-    held: 'warning',
-    running: 'pending',
-    done: 'success',
-    failed: 'danger',
-    skipped: 'neutral',
-    'dry-run': 'neutral'
-};
 
 interface Props {
     settings: AppSettings;
@@ -112,7 +120,10 @@ function templateOf(id: string): AutomationTemplate {
     );
 }
 
-/** The Automations view: the runs that wait for approval, the automations, the files with problems and the run history. */
+/**
+ * The Automations view: the run settings, the runs that wait for approval, the automations, the files with problems, and
+ * the recent runs.
+ */
 export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, onOpenWorktree, onOpenNotes, request }: Props) {
     const { list, loaded } = useAutomationList();
     const { state } = useAutomationRuns();
@@ -136,39 +147,33 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         setPendingEdit(undefined);
     }, [pendingEdit, loaded, list]);
     const [error, setError] = useState<string>();
+    const [filter, setFilter] = useState<ListFilter>('all');
+    const [query, setQuery] = useState('');
+    const [showSettings, setShowSettings] = useState(false);
     const [notice, setNotice] = useState<string>();
     const automationSettings = settings.automations;
     const ids = list.automations.map(item => item.id);
 
     if (editing) {
         return (
-            <div className="automations-view">
-                <header className="form-page-back">
-                    <Button variant="ghost" size="lg" className="view-back" icon={<ChevronLeft size={16} />} onClick={() => setEditing(undefined)}>
-                        Automations
-                    </Button>
-                </header>
-                <div className="automations-scroll">
-                    <AutomationEditor
-                        initial={editing.automation}
-                        previousId={editing.previousId}
-                        imported={editing.imported}
-                        repos={repos}
-                        repoLabel={repoLabel}
-                        agents={settings.agents}
-                        onCancel={() => setEditing(undefined)}
-                        onSave={async (automation, previousId) => {
-                            // A new automation must not replace the file of another automation with the same ID.
-                            if (!previousId && ids.includes(automation.id)) {
-                                throw new Error(`An automation with the ID "${automation.id}" exists already. Change the name.`);
-                            }
-                            await saveAutomation(automation, previousId);
-                            setEditing(undefined);
-                            setNotice(editing.imported ? `Imported "${automation.name}". It is off. Turn it on when you are ready.` : undefined);
-                        }}
-                    />
-                </div>
-            </div>
+            <AutomationEditor
+                initial={editing.automation}
+                previousId={editing.previousId}
+                imported={editing.imported}
+                repos={repos}
+                repoLabel={repoLabel}
+                agents={settings.agents}
+                onCancel={() => setEditing(undefined)}
+                onSave={async (automation, previousId) => {
+                    // A new automation must not replace the file of another automation with the same ID.
+                    if (!previousId && ids.includes(automation.id)) {
+                        throw new Error(`An automation with the ID "${automation.id}" exists already. Change the name.`);
+                    }
+                    await saveAutomation(automation, previousId);
+                    setEditing(undefined);
+                    setNotice(editing.imported ? `Imported "${automation.name}". It is off. Turn it on when you are ready.` : undefined);
+                }}
+            />
         );
     }
 
@@ -210,6 +215,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
     const moreMenu = async (automation: Automation, anchor: Element) => {
         const choice = await showContextMenu(
             [
+                { id: 'edit', label: 'Edit' },
                 { id: 'export', label: 'Export to a file…' },
                 { id: 'copy', label: 'Copy as JSON' },
                 { id: 'duplicate', label: 'Duplicate' },
@@ -218,6 +224,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
             ],
             anchor
         );
+        if (choice === 'edit') openEditor(automation);
         if (choice === 'export') await act(async () => (await api.exportToFile(automation.id)) && setNotice(`Exported "${automation.name}".`));
         if (choice === 'copy')
             await act(async () => {
@@ -272,6 +279,16 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
 
     const saveAutomationSettings = (change: Partial<AutomationSettings>) => act(() => onSaveSettings({ automations: { ...automationSettings, ...change } }));
 
+    const statusMenu = async (automation: Automation, anchor: Element) => {
+        const choice = await showContextMenu(
+            STATUS_OPTIONS.map(option => ({ id: option.id, label: option.label, enabled: option.id !== automation.status })),
+            anchor
+        );
+        if (choice) await setStatus(automation, choice as AutomationStatus);
+    };
+
+    const openEditor = (automation: Automation) => setEditing({ automation: structuredClone(automation), previousId: automation.id });
+
     const pending = state.runs.filter(run => run.status === 'pending');
     const history = state.runs.filter(run => run.status !== 'pending').slice(0, HISTORY_SIZE);
     const overUsage = usageAboveLimit(usage, automationSettings.pauseAtUsage);
@@ -282,142 +299,173 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         automationSettings.dailyTokens !== null && usedToday >= automationSettings.dailyTokens
             ? `All automations used ${formatTokens(usedToday)} tokens today. The limit is ${formatTokens(automationSettings.dailyTokens)}. They start again tomorrow.`
             : undefined;
-    const onCount = list.automations.filter(item => item.status === 'on').length;
-    const masterMeta = `${onCount} on${automationSettings.paused ? ' · paused' : ''}`;
     const nameOf = (run: AutomationRun) => list.automations.find(item => item.id === run.automationId)?.name ?? run.automationName;
+    /** The newest run of each automation. The runs are newest first. */
+    const lastRuns = new Map<string, AutomationRun>();
+    for (const run of state.runs) if (!lastRuns.has(run.automationId)) lastRuns.set(run.automationId, run);
+
+    const counts: Record<ListFilter, number> = {
+        all: list.automations.length,
+        on: list.automations.filter(item => item.status === 'on').length,
+        'dry-run': list.automations.filter(item => item.status === 'dry-run').length,
+        off: list.automations.filter(item => item.status === 'off').length
+    };
+    const filters = FILTERS.filter(item => item.id !== 'dry-run' || counts['dry-run'] > 0 || filter === 'dry-run');
+    const words = query.trim().toLowerCase();
+    const shown = list.automations.filter(
+        automation =>
+            (filter === 'all' || automation.status === filter) &&
+            (!words || `${automation.name} ${automation.description ?? ''} ${describeTrigger(automation.trigger)}`.toLowerCase().includes(words))
+    );
+
+    const running = !automationSettings.paused;
+    const summary = [
+        automationSettings.pauseAtUsage === null ? 'No plan usage limit' : `Pauses at ${automationSettings.pauseAtUsage}% plan usage`,
+        automationSettings.dailyTokens === null ? 'No daily token limit' : `${formatTokens(automationSettings.dailyTokens)} tokens each day`,
+        automationSettings.runWhenClosed ? 'Also while ShipWarden is closed' : 'Only while ShipWarden is open'
+    ];
 
     return (
         <div className="automations-view">
-            <PageHeader
-                icon={Zap}
-                title="Automations"
-                meta={masterMeta}
-                actions={
-                    <>
-                        <IconButton
-                            size="lg"
-                            label="Show in Finder"
-                            title="Show the folder of the automation files in Finder"
-                            icon={<FolderOpen size={16} />}
-                            onClick={() => api.reveal()}
-                        />
-                        <Button
-                            size="lg"
-                            icon={<Upload size={14} />}
-                            iconEnd={<ChevronDown size={14} />}
-                            onClick={event => void importMenu(event.currentTarget)}
-                        >
-                            Import
-                        </Button>
-                    </>
-                }
-                primary={
-                    <Button
-                        size="lg"
-                        variant="primary"
-                        icon={<Plus size={14} />}
-                        iconEnd={<ChevronDown size={14} />}
-                        onClick={event => void newMenu(event.currentTarget)}
-                    >
-                        New automation
-                    </Button>
-                }
-            />
             <div className="automations-scroll">
-                <div className="settings-page automations-page">
-                    <p className="settings-group-description automations-intro">
-                        Rules of the form "when this occurs, do that". They run while ShipWarden is open, and schedules and CI failures can also run while it is
-                        closed. Each automation is a JSON file in ~/.shipwarden/automations that you can export and share.
-                    </p>
+                <div className="automations-page">
+                    <header className="automations-head">
+                        <div className="automations-head-text">
+                            <h1>Automations</h1>
+                            <p>When an event occurs in a repository or a task, ShipWarden does the work.</p>
+                        </div>
+                        <div className="automations-head-actions">
+                            <Button size="lg" icon={<Upload size={14} />} onClick={event => void importMenu(event.currentTarget)}>
+                                Import
+                            </Button>
+                            <Button size="lg" variant="primary" icon={<Plus size={14} />} onClick={event => void newMenu(event.currentTarget)}>
+                                New automation
+                            </Button>
+                        </div>
+                    </header>
 
                     <InlineTip id="automations" />
                     {error && <div className="form-error">{error}</div>}
                     {notice && <div className="automation-notice">{notice}</div>}
 
-                    <SettingsGroup title="Run automations" card>
-                        <SettingsRow
-                            label="Automations run"
-                            description="Off pauses all automations. Events that occur during the pause do not run later."
-                            control={
-                                <Switch
-                                    title={automationSettings.paused ? 'Paused' : 'On'}
-                                    checked={!automationSettings.paused}
-                                    onChange={on => void saveAutomationSettings({ paused: !on })}
+                    <section className={cx('automations-run-bar', showSettings && 'open')}>
+                        <div className="automations-run-summary">
+                            <span className={cx('automations-run-state', running ? 'running' : 'paused')}>
+                                <span className="automations-dot" aria-hidden="true" />
+                                {running ? 'Running' : 'Paused'}
+                            </span>
+                            {summary.map(item => (
+                                <span key={item} className="automations-run-fact">
+                                    {item}
+                                </span>
+                            ))}
+                            <Button
+                                variant="ghost"
+                                className="automations-run-settings"
+                                icon={<SlidersHorizontal size={14} />}
+                                aria-expanded={showSettings}
+                                onClick={() => setShowSettings(open => !open)}
+                            >
+                                Run settings
+                            </Button>
+                        </div>
+                        {showSettings && (
+                            <div className="automations-run-panel">
+                                <SettingsRow
+                                    label="Automations run"
+                                    description="Off pauses all automations. Events that occur during the pause do not run later."
+                                    control={
+                                        <Switch
+                                            title={running ? 'On' : 'Paused'}
+                                            checked={running}
+                                            onChange={on => void saveAutomationSettings({ paused: !on })}
+                                        />
+                                    }
                                 />
-                            }
-                        />
-                        <SettingsRow
-                            label="Run while ShipWarden is closed"
-                            description={
-                                automationSettings.runWhenClosed && !settings.remote.keepRunning
-                                    ? 'The background helper is off. Turn on "Keep agents and phone access running when ShipWarden is closed" in Settings › Mobile.'
-                                    : 'While no window is open, the background helper runs the schedule and CI automations and the task queue. Other triggers wait for the app. A run with an action that needs the app waits until you open ShipWarden.'
-                            }
-                            control={
-                                <Switch
-                                    title={automationSettings.runWhenClosed ? 'On' : 'Off'}
-                                    checked={automationSettings.runWhenClosed}
-                                    onChange={on => void saveAutomationSettings({ runWhenClosed: on })}
+                                <SettingsRow
+                                    label="Run while ShipWarden is closed"
+                                    description={
+                                        automationSettings.runWhenClosed && !settings.remote.keepRunning
+                                            ? 'The background helper is off. Turn on "Keep agents and phone access running when ShipWarden is closed" in Settings › Mobile.'
+                                            : 'While no window is open, the background helper runs the schedule and CI automations and the task queue. Other triggers wait for the app. A run with an action that needs the app waits until you open ShipWarden.'
+                                    }
+                                    control={
+                                        <Switch
+                                            title={automationSettings.runWhenClosed ? 'On' : 'Off'}
+                                            checked={automationSettings.runWhenClosed}
+                                            onChange={on => void saveAutomationSettings({ runWhenClosed: on })}
+                                        />
+                                    }
                                 />
-                            }
-                        />
-                        <SettingsRow
-                            label="Pause at plan usage"
-                            description={
-                                overUsage ??
-                                'Automations start no runs while the plan usage of Claude or Codex is at or above this percent. Select "No limit" when you use the API.'
-                            }
-                            control={
-                                <LimitField
-                                    value={automationSettings.pauseAtUsage}
-                                    fallback={DEFAULT_AUTOMATION_SETTINGS.pauseAtUsage}
-                                    min={USAGE_LIMIT_MIN}
-                                    max={USAGE_LIMIT_MAX}
-                                    step={USAGE_LIMIT_STEP}
-                                    unit="%"
-                                    label="Pause at plan usage, in percent"
-                                    onSave={pauseAtUsage => void saveAutomationSettings({ pauseAtUsage })}
+                                <SettingsRow
+                                    label="Pause at plan usage"
+                                    description={
+                                        overUsage ??
+                                        'Automations start no runs while the plan usage of Claude or Codex is at or above this percent. Select "No limit" when you use the API.'
+                                    }
+                                    control={
+                                        <LimitField
+                                            value={automationSettings.pauseAtUsage}
+                                            fallback={DEFAULT_AUTOMATION_SETTINGS.pauseAtUsage}
+                                            min={USAGE_LIMIT_MIN}
+                                            max={USAGE_LIMIT_MAX}
+                                            step={USAGE_LIMIT_STEP}
+                                            unit="%"
+                                            label="Pause at plan usage, in percent"
+                                            onSave={pauseAtUsage => void saveAutomationSettings({ pauseAtUsage })}
+                                        />
+                                    }
                                 />
-                            }
-                        />
-                        <SettingsRow
-                            label="Tokens each day"
-                            description={
-                                overTokens ??
-                                `All automations together, from midnight. Today: ${formatTokens(usedToday)} tokens. Input, output and cache writes count. Cache reads do not count. Only Claude Code and Codex report tokens.`
-                            }
-                            control={
-                                <LimitField
-                                    value={automationSettings.dailyTokens}
-                                    fallback={DEFAULT_DAILY_TOKENS}
-                                    min={TOKEN_LIMIT_MIN}
-                                    max={TOKEN_LIMIT_MAX}
-                                    step={TOKEN_LIMIT_STEP}
-                                    unit="tokens"
-                                    label="Tokens each day for all automations"
-                                    onSave={dailyTokens => void saveAutomationSettings({ dailyTokens })}
+                                <SettingsRow
+                                    label="Tokens each day"
+                                    description={
+                                        overTokens ??
+                                        `All automations together, from midnight. Today: ${formatTokens(usedToday)} tokens. Input, output, and cache writes count. Cache reads do not count. Only Claude Code and Codex report tokens.`
+                                    }
+                                    control={
+                                        <LimitField
+                                            value={automationSettings.dailyTokens}
+                                            fallback={DEFAULT_DAILY_TOKENS}
+                                            min={TOKEN_LIMIT_MIN}
+                                            max={TOKEN_LIMIT_MAX}
+                                            step={TOKEN_LIMIT_STEP}
+                                            unit="tokens"
+                                            label="Tokens each day for all automations"
+                                            onSave={dailyTokens => void saveAutomationSettings({ dailyTokens })}
+                                        />
+                                    }
                                 />
-                            }
-                        />
-                    </SettingsGroup>
+                                <SettingsRow
+                                    label="Automation files"
+                                    description="Each automation is a JSON file in ~/.shipwarden/automations. You can export and share it."
+                                    control={
+                                        <Button icon={<FolderOpen size={14} />} onClick={() => api.reveal()}>
+                                            Show in Finder
+                                        </Button>
+                                    }
+                                />
+                            </div>
+                        )}
+                    </section>
 
                     {pending.length > 0 && (
-                        <SettingsGroup title="Waiting for approval" description="These runs start when you approve them." card>
-                            {pending.map(run => (
-                                <div key={run.id} className="settings-row automation-run">
-                                    <div className="settings-row-main">
-                                        <div className="settings-row-text">
-                                            <div className="settings-row-label">{nameOf(run)}</div>
-                                            <div className="settings-row-description">
+                        <section className="automations-section">
+                            <h2 className="automations-section-title">Waiting for approval</h2>
+                            <div className="automations-card">
+                                {pending.map(run => (
+                                    <div key={run.id} className="automations-pending">
+                                        <div className="automations-pending-text">
+                                            <div className="automation-item-name">{nameOf(run)}</div>
+                                            <div className="automation-item-meta">
                                                 {run.event.label} · <Age date={new Date(run.createdAt).toISOString()} format="prose" />
                                             </div>
                                         </div>
-                                        <div className="settings-row-control automation-run-actions">
+                                        <div className="automation-run-actions">
                                             <Button icon={<X size={14} />} onClick={() => void act(() => automationEngine.skip(run.id))}>
                                                 Skip
                                             </Button>
                                             <Button
-                                                variant="accent"
+                                                variant="success"
                                                 icon={<Check size={14} />}
                                                 onClick={() => void act(() => automationEngine.approve(run.id))}
                                             >
@@ -425,96 +473,121 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                                             </Button>
                                         </div>
                                     </div>
-                                </div>
-                            ))}
-                        </SettingsGroup>
+                                ))}
+                            </div>
+                        </section>
                     )}
 
-                    <SettingsGroup
-                        title="Automations"
-                        description={list.automations.length === 0 ? 'No automations yet. Select "New automation" to start from a template.' : undefined}
-                        card={list.automations.length > 0}
-                    >
-                        {list.automations.map(automation => {
-                            const problems = bindingProblems(automation, repos);
-                            return (
-                                <div key={automation.id} className="settings-row automation-row">
-                                    <div className="settings-row-main">
-                                        <div className="settings-row-text">
-                                            <div className="settings-row-label">{automation.name}</div>
-                                            <div className="settings-row-description">
-                                                {describeTrigger(automation.trigger)}
-                                                {automation.limits.approval === 'ask' ? ' · asks first' : ''}
-                                                {automation.binding.collections?.length
-                                                    ? ` · ${automation.binding.collections.map(item => item.name ?? item.id).join(', ')}`
-                                                    : ''}
-                                                {automation.binding.repos?.length ? ` · ${automation.binding.repos.map(repoLabel).join(', ')}` : ''}
-                                                {tokensOf(automation.id) > 0 ? ` · ${formatTokens(tokensOf(automation.id))} tokens today` : ''}
-                                                {automation.limits.dailyTokens !== undefined ? ` (limit ${formatTokens(automation.limits.dailyTokens)})` : ''}
-                                                {automation.limits.pauseAtUsage !== undefined
-                                                    ? ` · pauses at ${automation.limits.pauseAtUsage}% plan usage`
-                                                    : ''}
+                    <section className="automations-section">
+                        {list.automations.length > 0 && (
+                            <div className="automations-toolbar">
+                                <ButtonGroup size="lg" role="radiogroup" label="Show automations" onKeyDown={radioGroupKeys}>
+                                    {filters.map(item => (
+                                        <Button key={item.id} role="radio" aria-checked={filter === item.id} onClick={() => setFilter(item.id)}>
+                                            {item.label}
+                                            <span className="automations-filter-count">{counts[item.id]}</span>
+                                        </Button>
+                                    ))}
+                                </ButtonGroup>
+                                <FilterField className="automations-filter" value={query} onChange={setQuery} placeholder="Filter automations" />
+                            </div>
+                        )}
+                        {list.automations.length === 0 ? (
+                            <EmptyState icon={Zap} title="No automations yet" size="compact">
+                                Select "New automation" to start from a template.
+                            </EmptyState>
+                        ) : shown.length === 0 ? (
+                            <p className="automations-none">No automations match the filter.</p>
+                        ) : (
+                            <div className="automations-card">
+                                {shown.map(automation => {
+                                    const problems = bindingProblems(automation, repos);
+                                    const last = lastRuns.get(automation.id);
+                                    const TriggerIcon = triggerIcon(automation);
+                                    const tokens = tokensOf(automation.id);
+                                    const meta = [
+                                        describeTrigger(automation.trigger),
+                                        scopeText(automation, repoLabel),
+                                        automation.limits.approval === 'ask' ? 'asks first' : '',
+                                        tokens > 0 ? `${formatTokens(tokens)} tokens today` : ''
+                                    ].filter(Boolean);
+                                    return (
+                                        <div key={automation.id} className={cx('automation-item', automation.status === 'off' && 'off')}>
+                                            <button
+                                                type="button"
+                                                className="automation-item-open"
+                                                title={automation.description || `Edit "${automation.name}"`}
+                                                onClick={() => openEditor(automation)}
+                                            >
+                                                <span className="automation-item-icon" aria-hidden="true">
+                                                    <TriggerIcon size={16} strokeWidth={1.8} />
+                                                </span>
+                                                <span className="automation-item-text">
+                                                    <span className="automation-item-name">{automation.name}</span>
+                                                    <span className="automation-item-meta">{meta.join(' · ')}</span>
+                                                    {problems.length > 0 && <span className="automation-warning">{problems.join(' ')}</span>}
+                                                </span>
+                                            </button>
+                                            <LastRun run={last} />
+                                            <div className="automation-item-actions">
+                                                <button
+                                                    type="button"
+                                                    className={cx('automation-status-pill', `status-${automation.status}`)}
+                                                    title={STATUS_OPTIONS.find(option => option.id === automation.status)?.title}
+                                                    aria-label={`The status of "${automation.name}"`}
+                                                    aria-haspopup="menu"
+                                                    onClick={event => void statusMenu(automation, event.currentTarget)}
+                                                >
+                                                    <span className="automations-dot" aria-hidden="true" />
+                                                    {STATUS_OPTIONS.find(option => option.id === automation.status)?.label}
+                                                    <ChevronDown size={14} aria-hidden="true" />
+                                                </button>
+                                                <Button
+                                                    size="lg"
+                                                    icon={<Play size={12} fill="currentColor" />}
+                                                    title={`Run "${automation.name}" now`}
+                                                    onClick={event => void runNow(automation, event.currentTarget)}
+                                                >
+                                                    Run
+                                                </Button>
+                                                <IconButton
+                                                    size="lg"
+                                                    label="More"
+                                                    icon={<MoreHorizontal size={16} />}
+                                                    onClick={event => void moreMenu(automation, event.currentTarget)}
+                                                />
                                             </div>
-                                            {automation.description && <div className="settings-row-description">{automation.description}</div>}
-                                            {problems.length > 0 && <div className="automation-warning">{problems.join(' ')}</div>}
                                         </div>
-                                        <div className="settings-row-control automation-row-actions">
-                                            <ButtonGroup role="radiogroup" label={`The status of "${automation.name}"`} onKeyDown={radioGroupKeys}>
-                                                {STATUS_OPTIONS.map(option => (
-                                                    <Button
-                                                        key={option.id}
-                                                        title={option.title}
-                                                        role="radio"
-                                                        aria-checked={automation.status === option.id}
-                                                        onClick={() => void setStatus(automation, option.id)}
-                                                    >
-                                                        {option.label}
-                                                    </Button>
-                                                ))}
-                                            </ButtonGroup>
-                                            <IconButton
-                                                label={`Run "${automation.name}" now`}
-                                                title="Run now"
-                                                icon={<Play size={14} />}
-                                                onClick={event => void runNow(automation, event.currentTarget)}
-                                            />
-                                            <IconButton
-                                                label="Edit"
-                                                icon={<Pencil size={14} />}
-                                                onClick={() => setEditing({ automation: structuredClone(automation), previousId: automation.id })}
-                                            />
-                                            <IconButton
-                                                label="More"
-                                                icon={<MoreHorizontal size={14} />}
-                                                onClick={event => void moreMenu(automation, event.currentTarget)}
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </SettingsGroup>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </section>
 
                     {list.problems.length > 0 && (
-                        <SettingsGroup title="Files with problems" description="ShipWarden does not run these files. Correct them in a text editor." card>
-                            {list.problems.map(problem => (
-                                <SettingsRow
-                                    key={problem.file}
-                                    label={<code>{problem.file}</code>}
-                                    description={problem.error}
-                                    control={<Button onClick={() => api.reveal(problem.file.replace(/\.json$/, ''))}>Show</Button>}
-                                />
-                            ))}
-                        </SettingsGroup>
+                        <section className="automations-section">
+                            <h2 className="automations-section-title">Files with problems</h2>
+                            <p className="automations-section-description">ShipWarden does not run these files. Correct them in a text editor.</p>
+                            <div className="automations-card">
+                                {list.problems.map(problem => (
+                                    <div key={problem.file} className="automations-pending">
+                                        <div className="automations-pending-text">
+                                            <code className="automation-item-name">{problem.file}</code>
+                                            <div className="automation-item-meta">{problem.error}</div>
+                                        </div>
+                                        <Button onClick={() => api.reveal(problem.file.replace(/\.json$/, ''))}>Show</Button>
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
                     )}
 
-                    <SettingsGroup
-                        title="History"
-                        description={history.length === 0 ? 'The runs show here.' : undefined}
-                        card={history.length > 0}
-                        actions={
-                            history.some(run => !isOpenRun(run)) ? (
+                    <section className="automations-section">
+                        <div className="automations-section-head">
+                            <h2 className="automations-section-title">Recent runs</h2>
+                            {history.some(run => !isOpenRun(run)) && (
                                 <Button
+                                    variant="ghost"
                                     onClick={() =>
                                         void act(async () => {
                                             await api.clearHistory();
@@ -522,50 +595,201 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                                         })
                                     }
                                 >
-                                    Clear
+                                    Clear history
                                 </Button>
-                            ) : undefined
-                        }
-                    >
-                        {history.map(run => (
-                            <div key={run.id} className="settings-row automation-run">
-                                <div className="settings-row-main">
-                                    <div className="settings-row-text">
-                                        <div className="settings-row-label">
-                                            <Chip tone={RUN_STATUS_TONES[run.status]}>{RUN_STATUS_LABELS[run.status]}</Chip> {nameOf(run)}
-                                        </div>
-                                        <div className="settings-row-description">
-                                            {run.event.label} · <Age date={new Date(run.updatedAt).toISOString()} format="prose" />
-                                            {run.tokens !== undefined ? ` · ${formatTokens(run.tokens)} tokens` : ''}
-                                            {run.cacheReads ? (
-                                                <span title="Tokens that the agent read from the prompt cache. They cost much less than new input, and the limits do not count them.">
-                                                    {` · ${formatTokens(run.cacheReads)} cache reads`}
-                                                </span>
-                                            ) : (
-                                                ''
-                                            )}
-                                        </div>
-                                        {run.detail && <div className="automation-detail">{run.detail}</div>}
-                                    </div>
-                                    <div className="settings-row-control automation-run-actions">
-                                        {run.status === 'held' && <Button onClick={() => void act(() => automationEngine.skip(run.id))}>Skip</Button>}
-                                        {run.noteName && <Button onClick={onOpenNotes}>Scratch Pad</Button>}
-                                        {run.worktreePath && (
-                                            <Button
-                                                title={run.worktreePath}
-                                                icon={<ArrowUpRight size={14} />}
-                                                onClick={() => onOpenWorktree(run.worktreePath as string, run.sessionId)}
-                                            >
-                                                Open
-                                            </Button>
-                                        )}
-                                    </div>
-                                </div>
+                            )}
+                        </div>
+                        {history.length === 0 ? (
+                            <p className="automations-none">The runs show here.</p>
+                        ) : (
+                            <div className="automations-card automation-runs">
+                                {history.map(run => (
+                                    <HistoryRow
+                                        key={run.id}
+                                        run={run}
+                                        name={nameOf(run)}
+                                        onSkip={() => void act(() => automationEngine.skip(run.id))}
+                                        onOpenNotes={onOpenNotes}
+                                        onOpenWorktree={onOpenWorktree}
+                                    />
+                                ))}
                             </div>
-                        ))}
-                    </SettingsGroup>
+                        )}
+                    </section>
                 </div>
             </div>
+        </div>
+    );
+}
+
+/** The filters of the list. "Dry run" shows only when an automation has that status. */
+type ListFilter = 'all' | AutomationStatus;
+
+const FILTERS: { id: ListFilter; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'on', label: 'On' },
+    { id: 'dry-run', label: 'Dry run' },
+    { id: 'off', label: 'Off' }
+];
+
+type IconType = ComponentType<{ size?: number; strokeWidth?: number }>;
+
+/** The icon of an automation. It shows the thing that starts the automation. */
+function triggerIcon(automation: Automation): IconType {
+    const trigger = automation.trigger;
+    if (trigger.type === 'manual') {
+        const icons: Record<typeof trigger.entity, IconType> = { pullRequest: GitPullRequest, worktree: GitBranch, task: SquareCheck, none: Play };
+        return icons[trigger.entity];
+    }
+    const icons: Record<Exclude<typeof trigger.type, 'manual'>, IconType> = {
+        'ci.failed': CircleX,
+        'pr.comment': MessageSquare,
+        'pr.conflict': GitMerge,
+        'pr.merged': GitMerge,
+        'agent.done': Bot,
+        'agent.needsInput': Bot,
+        'worktree.overlap': Files,
+        'task.new': SquareCheck,
+        schedule: Clock,
+        'usage.threshold': Gauge
+    };
+    return icons[trigger.type];
+}
+
+/** The places of an automation: the collections, or the repositories. Three or more repositories show as a count. */
+function scopeText(automation: Automation, repoLabel: (repo: string) => string): string {
+    const collections = automation.binding.collections ?? [];
+    if (collections.length > 0) return collections.map(item => item.name ?? item.id).join(', ');
+    const repos = automation.binding.repos ?? [];
+    if (repos.length > 2) return pluralize(repos.length, 'repo');
+    if (repos.length > 0) return repos.map(repoLabel).join(', ');
+    return actsOnWorktrees(automation.trigger) ? 'all repos' : '';
+}
+
+const RUN_STATUS_LABELS: Record<RunStatus, string> = {
+    pending: 'Waiting for approval',
+    held: 'Waiting',
+    running: 'Running',
+    done: 'Done',
+    failed: 'Failed',
+    skipped: 'Skipped',
+    'dry-run': 'Dry run'
+};
+
+/** The color of each run status. The status tokens never change with the theme. */
+const RUN_STATUS_TONES: Record<RunStatus, 'ok' | 'danger' | 'warning' | 'pending' | 'info'> = {
+    pending: 'warning',
+    held: 'warning',
+    running: 'pending',
+    done: 'ok',
+    failed: 'danger',
+    skipped: 'warning',
+    'dry-run': 'info'
+};
+
+const RUN_STATUS_ICONS: Record<RunStatus, IconType> = {
+    pending: Hourglass,
+    held: Hourglass,
+    running: LoaderCircle,
+    done: Check,
+    failed: CircleX,
+    skipped: TriangleAlert,
+    'dry-run': FlaskConical
+};
+
+/** The first line of the detail of a run, or the target when the run has no detail. */
+function runResult(run: AutomationRun): string {
+    return (
+        run.detail
+            ?.split('\n')
+            .find(line => line.trim())
+            ?.trim() ?? run.event.label
+    );
+}
+
+/** The last run of an automation: the status, the age, and the result. */
+function LastRun({ run }: { run: AutomationRun | undefined }) {
+    if (!run) return <div className="automation-last-run never">Never run</div>;
+    const Icon = RUN_STATUS_ICONS[run.status];
+    return (
+        <div className="automation-last-run">
+            <span className={cx('automation-last-status', `tone-${RUN_STATUS_TONES[run.status]}`)}>
+                <Icon size={14} strokeWidth={2} />
+                {RUN_STATUS_LABELS[run.status]} · <Age date={new Date(run.updatedAt).toISOString()} format="prose" plain />
+            </span>
+            <span className="automation-last-result" title={run.detail ?? run.event.label}>
+                {runResult(run)}
+            </span>
+        </div>
+    );
+}
+
+/** A pull request number ("#4052") or a task ID ("ENG-12205") at the start of a run target. */
+const TARGET_REF = /^(#\d+|[A-Z][A-Z0-9]*-\d+)\s+(.*)$/;
+
+interface HistoryRowProps {
+    run: AutomationRun;
+    name: string;
+    onSkip(): void;
+    onOpenNotes(): void;
+    onOpenWorktree(path: string, sessionId?: string): void;
+}
+
+/** A row of the run history: the status, the automation, the target, the result, the age, and the actions. */
+function HistoryRow({ run, name, onSkip, onOpenNotes, onOpenWorktree }: HistoryRowProps) {
+    const ref = TARGET_REF.exec(run.event.label);
+    const result = [run.detail ? runResult(run) : '', run.tokens !== undefined ? `${formatTokens(run.tokens)} tokens` : ''].filter(Boolean).join(' · ');
+    const resultTitle = [
+        run.detail,
+        run.tokens !== undefined ? `${formatTokens(run.tokens)} tokens` : '',
+        run.cacheReads ? `${formatTokens(run.cacheReads)} cache reads. The limits do not count cache reads.` : ''
+    ]
+        .filter(Boolean)
+        .join('\n');
+    return (
+        <div className="automation-run-row">
+            <span className={cx('automation-run-status', `tone-${RUN_STATUS_TONES[run.status]}`)}>
+                <span className="automations-dot" aria-hidden="true" />
+                {RUN_STATUS_LABELS[run.status]}
+            </span>
+            <span className="automation-run-name">{name}</span>
+            <span className="automation-run-target" title={run.event.label}>
+                {ref ? (
+                    <>
+                        <code>{ref[1]}</code> {ref[2]}
+                    </>
+                ) : (
+                    run.event.label
+                )}
+            </span>
+            <span className="automation-run-result" title={resultTitle || undefined}>
+                {result}
+            </span>
+            <span className="automation-run-end">
+                <span className="automation-run-buttons">
+                    {run.status === 'held' && (
+                        <Button size="sm" onClick={onSkip}>
+                            Skip
+                        </Button>
+                    )}
+                    {run.noteName && (
+                        <Button size="sm" onClick={onOpenNotes}>
+                            Scratch Pad
+                        </Button>
+                    )}
+                    {run.worktreePath && (
+                        <Button
+                            size="sm"
+                            title={run.worktreePath}
+                            icon={<ArrowUpRight size={12} />}
+                            onClick={() => onOpenWorktree(run.worktreePath as string, run.sessionId)}
+                        >
+                            Open
+                        </Button>
+                    )}
+                </span>
+                <Age className="automation-run-age" date={new Date(run.updatedAt).toISOString()} />
+            </span>
         </div>
     );
 }

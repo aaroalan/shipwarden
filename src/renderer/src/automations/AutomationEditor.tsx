@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, ChevronRight, CircleAlert, Filter, GitFork, Info, Play, Plus, Trash2, Zap } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, CircleAlert, Play, Plus, Trash2, X, Zap } from 'lucide-react';
 import {
     ACTION_TYPES,
     MANUAL_ENTITIES,
@@ -20,6 +20,7 @@ import {
     defaultAction,
     defaultTrigger,
     flattenActions,
+    manualTarget,
     MAX_IDLE_FOR_MINUTES,
     needsRepo,
     normalizeAutomation,
@@ -27,23 +28,28 @@ import {
     usedSecrets,
     type Automation,
     type AutomationAction,
+    type AutomationRun,
     type AutomationStatus,
     type LabelRepo,
     type ManualEntity,
+    type RunStatus,
     type Trigger,
     type TriggerType
 } from '@shared/automations';
 import type { AgentDefinition } from '@shared/settings';
 import type { TaskCollection } from '@shared/tasks';
-import { Button, ButtonGroup, Card, CardBody, CardHeader, Checkbox, Combobox, IconButton, Input, Select, sortedGroups } from '../components/ui';
+import { Age, Button, ButtonGroup, Checkbox, Combobox, cx, IconButton, Input, Select, sortedGroups } from '../components/ui';
 import { collectionsQueryOptions, connectionsQueryOptions } from '../components/tasks/use-task-source';
-import { SettingsGroup, SettingsRow } from '../components/settings-ui';
-import { TRIGGER_EVENTS, automationSummary, labelWarning } from './automation-summary';
+import { SettingsRow } from '../components/settings-ui';
+import { automationSummary, labelWarning } from './automation-summary';
 import { radioGroupKeys } from '../components/keyboard';
 import { errorText } from '../util';
 import { LimitField } from './LimitField';
 import { ActionList } from './AutomationActions';
 import { ConditionEditor } from './ConditionEditor';
+import { useAutomationRuns } from './automation-queries';
+import { automationEngine } from './engine';
+import { pickManualRun } from './manual-run';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -52,6 +58,9 @@ export const STATUS_OPTIONS: { id: AutomationStatus; label: string; title: strin
     { id: 'dry-run', label: 'Dry run', title: 'The automation records what it would do, and does nothing.' },
     { id: 'off', label: 'Off', title: 'The automation does not run.' }
 ];
+
+/** The side panel shows this number of runs. */
+const LAST_RUNS = 3;
 
 interface Props {
     initial: Automation;
@@ -76,12 +85,27 @@ function splitNames(text: string): string[] | undefined {
     return list.length > 0 ? list : undefined;
 }
 
-/** The form that makes or changes an automation. */
+/** The place of the button of a manual automation, for the preview. */
+const BUTTON_PLACES: Record<ManualEntity, string> = {
+    worktree: 'Shows in the worktree header as',
+    pullRequest: 'Shows in the PR panel as',
+    task: 'Shows in the task details as',
+    none: ''
+};
+
+/** The words before the trigger select. A manual trigger reads "When you click a Button on a Pull request". */
+function triggerLead(trigger: Trigger): string {
+    return trigger.type === 'manual' ? 'When you click a' : 'When';
+}
+
+/** The form that makes or changes an automation. It has its own top bar with the status, "Cancel", and "Save". */
 export function AutomationEditor({ initial, previousId, imported, repos, repoLabel, agents, onSave, onCancel }: Props) {
     const [draft, setDraft] = useState<Automation>(initial);
     const [error, setError] = useState<string>();
+    const [notice, setNotice] = useState<string>();
     const [saving, setSaving] = useState(false);
     const id = useId();
+    const { state } = useAutomationRuns();
     const change = (patch: Partial<Automation>) => setDraft(current => ({ ...current, ...patch }));
     /** Changes the branch pattern or the condition. An empty field goes away. */
     const setConditions = (patch: Partial<NonNullable<Automation['conditions']>>) =>
@@ -124,34 +148,72 @@ export function AutomationEditor({ initial, previousId, imported, repos, repoLab
         }
     };
 
+    /** Starts a dry run of the saved automation on a target that the user selects. */
+    const test = async (anchor: Element) => {
+        setError(undefined);
+        setNotice(undefined);
+        try {
+            const saved = previousId;
+            if (!saved) return;
+            const picked = await pickManualRun({ ...draft, id: saved }, repos, repoLabel, anchor);
+            if (!picked) return;
+            await automationEngine.runNow(saved, picked.event, picked.place, { dryRun: true });
+            setNotice(`Recorded a dry run for ${picked.event.label}. "Last runs" shows the result.`);
+        } catch (err) {
+            setError(errorText(err));
+        }
+    };
+
     const singleRepo = !actsOnWorktrees(trigger);
     const repoChoices = [...new Set([...repos, ...(draft.binding.repos ?? [])])];
     const choiceLabel = (repo: string) => (repos.includes(repo) ? repoLabel(repo) : `${repo} (not in a project)`);
     const hasConditions = !!draft.conditions?.when;
     const warning = labelWarning(draft);
+    const runs = previousId ? state.runs.filter(run => run.automationId === previousId).slice(0, LAST_RUNS) : [];
+    const target = manualTarget(trigger);
+    const testLabel =
+        target === 'task'
+            ? 'Test on a task (dry run)'
+            : target === 'worktree'
+              ? manual && trigger.entity === 'pullRequest'
+                  ? 'Test on a PR (dry run)'
+                  : 'Test on a worktree (dry run)'
+              : 'Test (dry run)';
+    const whereHint = actsOnTasks(trigger)
+        ? 'Which repository gets the task'
+        : singleRepo
+          ? 'The repository of the new worktrees and agents'
+          : manual
+            ? 'Which worktrees show the button'
+            : 'Which worktrees count';
+    const selectedRepos = draft.binding.repos ?? [];
+    const setRepos = (next: string[]) => change({ binding: { ...draft.binding, repos: next.length > 0 ? next : undefined } });
+
+    const onlyIf = hasConditions ? undefined : (
+        <div className="flow-field">
+            <span className="automation-field-label">Only if</span>
+            <div className="automation-only-if">
+                <span>{manual ? 'Always show' : 'Always run'}</span>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="automation-link-button"
+                    icon={<Plus size={13} />}
+                    onClick={() => setConditions({ when: { all: [{ var: 'branch', op: 'equals', value: '' }] } })}
+                >
+                    Condition
+                </Button>
+            </div>
+        </div>
+    );
 
     return (
-        <div className="flow-page automation-editor">
-            <header className="flow-header automation-editor-head">
-                <div className="flow-title-row">
-                    <div className="automation-editor-names">
-                        <input
-                            className="flow-title-input"
-                            value={draft.name}
-                            maxLength={80}
-                            aria-label="Name"
-                            placeholder="Name of the automation"
-                            onChange={event => change({ name: event.target.value })}
-                        />
-                        <input
-                            className="automation-description-input"
-                            value={draft.description ?? ''}
-                            maxLength={1000}
-                            aria-label="Description"
-                            placeholder="Add a description. The list shows it under the name."
-                            onChange={event => change({ description: event.target.value || undefined })}
-                        />
-                    </div>
+        <div className="automation-editor-view">
+            <header className="automation-editor-bar">
+                <Button variant="ghost" className="view-back" icon={<ChevronLeft size={16} />} onClick={onCancel}>
+                    Automations
+                </Button>
+                <div className="automation-editor-bar-actions">
                     {!imported && (
                         <ButtonGroup className="automation-status-switch" role="radiogroup" label="Status" onKeyDown={radioGroupKeys}>
                             {STATUS_OPTIONS.map(option => (
@@ -169,427 +231,477 @@ export function AutomationEditor({ initial, previousId, imported, repos, repoLab
                             ))}
                         </ButtonGroup>
                     )}
-                    <Button onClick={onCancel}>Cancel</Button>
+                    <span className="automation-editor-bar-divider" aria-hidden="true" />
+                    <Button variant="ghost" onClick={onCancel}>
+                        Cancel
+                    </Button>
                     <Button variant="primary" disabled={saving} onClick={() => void save()}>
                         {saving ? 'Saving…' : imported ? 'Import' : 'Save'}
                     </Button>
                 </div>
-                {imported && (
-                    <p className="automation-note">
-                        An imported automation starts "Off". Read the trigger, the prompts and the actions. Then save it and turn it on in the list.
-                    </p>
-                )}
-                {error && <div className="form-error">{error}</div>}
             </header>
 
-            <div className="flow-layout">
-                <div className="flow-main">
-                    <FlowSection icon={<Zap size={15} />} kind="when">
-                        <FlowCard>
-                            <SectionHead tag="When" text={TRIGGER_EVENTS[trigger.type]} />
-                            <div className="automation-trigger-line">
-                                <Select
-                                    className="automation-type-select"
-                                    aria-label="Trigger"
-                                    value={trigger.type}
-                                    options={TRIGGER_TYPES.map(item => ({ value: item.type, label: item.label }))}
-                                    onChange={setTriggerType}
-                                />
-                                {trigger.type === 'task.new' && <TaskSourceFields draft={draft} change={change} />}
-                                {trigger.type === 'manual' && (
-                                    <>
-                                        <span className="automation-joiner">on</span>
-                                        <Select<ManualEntity>
-                                            className="automation-auto-select"
-                                            aria-label="Button on"
-                                            value={trigger.entity}
-                                            options={MANUAL_ENTITIES.map(item => ({ value: item.entity, label: item.label }))}
-                                            onChange={entity => applyTrigger({ ...trigger, entity })}
-                                        />
-                                    </>
-                                )}
-                            </div>
-                            {trigger.type === 'task.new' && (
-                                <div className="automation-field-grid">
-                                    <div className="flow-field">
-                                        <label className="automation-field-label" htmlFor={`${id}-field-1`}>
-                                            Label is any of
-                                        </label>
-                                        <Input
-                                            id={`${id}-field-1`}
-                                            placeholder="Any label"
-                                            defaultValue={trigger.labels?.join(', ') ?? ''}
-                                            onBlur={event => setTrigger({ labels: splitNames(event.target.value) })}
-                                        />
-                                    </div>
-                                    <div className="flow-field">
-                                        <label className="automation-field-label" htmlFor={`${id}-field-2`}>
-                                            Status is
-                                        </label>
-                                        <Input
-                                            id={`${id}-field-2`}
-                                            placeholder="Any status"
-                                            value={trigger.status ?? ''}
-                                            onChange={event => setTrigger({ status: event.target.value || undefined })}
-                                        />
-                                    </div>
-                                    <div className="flow-field">
-                                        <span className="automation-field-label">Assignee</span>
-                                        <Checkbox
-                                            className="automation-check-field"
-                                            label="Assigned to me"
-                                            checked={!!trigger.assignedToMe}
-                                            onChange={checked => setTrigger({ assignedToMe: checked || undefined })}
-                                        />
-                                    </div>
-                                </div>
-                            )}
-                            {trigger.type === 'pr.comment' && (
-                                <div className="automation-field-grid">
-                                    <div className="flow-field">
-                                        <label className="automation-field-label" htmlFor={`${id}-field-3`}>
-                                            Ignore these authors
-                                        </label>
-                                        <Input
-                                            id={`${id}-field-3`}
-                                            placeholder="GitHub logins, separated by commas"
-                                            defaultValue={trigger.ignoreAuthors?.join(', ') ?? ''}
-                                            onBlur={event => setTrigger({ ignoreAuthors: splitNames(event.target.value) })}
-                                        />
-                                    </div>
-                                    <div className="flow-field">
-                                        <span className="automation-field-label">Kind</span>
-                                        <Checkbox
-                                            className="automation-check-field"
-                                            title={'Only reviews, for example "Changes requested". Not single comments.'}
-                                            label="Only reviews"
-                                            checked={!!trigger.reviewsOnly}
-                                            onChange={checked => setTrigger({ reviewsOnly: checked || undefined })}
-                                        />
-                                    </div>
-                                </div>
-                            )}
-                            {trigger.type === 'agent.done' && (
-                                <Checkbox
-                                    label="Only when the branch has no open pull request"
-                                    checked={!!trigger.withoutPullRequest}
-                                    onChange={checked => setTrigger({ withoutPullRequest: checked || undefined })}
-                                />
-                            )}
-                            {trigger.type === 'agent.needsInput' && (
-                                <div className="automation-inline">
-                                    <span className="automation-field">
-                                        <label htmlFor={`${id}-idle-for`}>Run after the agent waits</label>
-                                        <Input
-                                            id={`${id}-idle-for`}
-                                            type="number"
-                                            min={0}
-                                            max={MAX_IDLE_FOR_MINUTES}
-                                            className="automation-number"
-                                            value={trigger.idleFor ?? 0}
-                                            onChange={event => {
-                                                const minutes = Math.round(Number(event.target.value));
-                                                setTrigger({ idleFor: minutes > 0 ? Math.min(minutes, MAX_IDLE_FOR_MINUTES) : undefined });
-                                            }}
-                                        />{' '}
-                                        minutes
-                                    </span>
-                                </div>
-                            )}
-                            {trigger.type === 'usage.threshold' && (
-                                <div className="automation-inline">
-                                    <span className="automation-field">
-                                        <label htmlFor={`${id}-usage-percent`}>Run at plan usage</label>
-                                        <Input
-                                            id={`${id}-usage-percent`}
-                                            type="number"
-                                            min={USAGE_LIMIT_MIN}
-                                            max={USAGE_LIMIT_MAX}
-                                            step={USAGE_LIMIT_STEP}
-                                            className="automation-number"
-                                            value={trigger.percent}
-                                            onChange={event => setTrigger({ percent: Math.round(Number(event.target.value)) })}
-                                            onBlur={() => setTrigger({ percent: clampUsageLimit(trigger.percent) })}
-                                        />{' '}
-                                        %
-                                    </span>
-                                </div>
-                            )}
-                            {trigger.type === 'schedule' && (
-                                <div className="automation-schedule">
-                                    {DAY_NAMES.map((day, index) => (
-                                        <label key={day} className={`automation-day${trigger.days.includes(index) ? ' on' : ''}`}>
-                                            <input
-                                                type="checkbox"
-                                                checked={trigger.days.includes(index)}
-                                                onChange={event =>
-                                                    setTrigger({
-                                                        days: event.target.checked
-                                                            ? [...trigger.days, index].sort()
-                                                            : trigger.days.filter(item => item !== index)
-                                                    })
-                                                }
-                                            />
-                                            {day}
-                                        </label>
-                                    ))}
-                                    <span className="automation-joiner">at</span>
-                                    <Input type="time" aria-label="Time" value={trigger.time} onChange={event => setTrigger({ time: event.target.value })} />
-                                </div>
-                            )}
-                            {trigger.type === 'manual' && trigger.entity !== 'none' && (
-                                <div className="flow-field automation-narrow-field">
-                                    <label className="automation-field-label" htmlFor={`${id}-field-4`}>
-                                        Button text
-                                    </label>
-                                    <Input
-                                        id={`${id}-field-4`}
-                                        value={trigger.button ?? ''}
-                                        maxLength={40}
-                                        placeholder={draft.name}
-                                        onChange={event => setTrigger({ button: event.target.value || undefined })}
-                                    />
-                                </div>
-                            )}
-                            <div className="automation-info">
-                                <Info size={13} />
-                                <span>{triggerNote(trigger)}</span>
-                            </div>
-                        </FlowCard>
-                    </FlowSection>
-
-                    <FlowSection icon={<GitFork size={15} />} kind="where">
-                        <FlowCard>
-                            <SectionHead
-                                tag="Where"
-                                text={
-                                    actsOnTasks(trigger)
-                                        ? 'pick the repository by label. The first match wins.'
-                                        : singleRepo
-                                          ? 'the repository of the new worktrees and of the agents'
-                                          : manual
-                                            ? 'the repositories of the worktrees that show the button'
-                                            : 'the worktrees with a branch. The main worktree never counts.'
-                                }
-                            />
-                            {actsOnTasks(trigger) ? (
-                                <LabelRepoFields
-                                    rules={draft.binding.labelRepos ?? []}
-                                    repos={repoChoices}
-                                    repoLabel={choiceLabel}
-                                    fallback={draft.binding.repos?.[0] ?? ''}
-                                    onFallback={repo => change({ binding: { ...draft.binding, repos: repo ? [repo] : undefined } })}
-                                    onChange={rules => change({ binding: { ...draft.binding, labelRepos: rules.length > 0 ? rules : undefined } })}
-                                />
-                            ) : singleRepo ? (
-                                <div className="automation-trigger-line">
-                                    <Select
-                                        className="automation-wide-select"
-                                        aria-label="Repository"
-                                        value={draft.binding.repos?.[0] ?? ''}
-                                        options={[
-                                            { value: '', label: 'Select a repository' },
-                                            ...repoChoices.map(repo => ({ value: repo, label: choiceLabel(repo) }))
-                                        ]}
-                                        onChange={repo => change({ binding: { ...draft.binding, repos: repo ? [repo] : undefined } })}
-                                    />
-                                    {!needsRepo(draft) && <span className="automation-joiner">Optional for these actions.</span>}
-                                </div>
-                            ) : (
-                                <div className="automation-repos">
-                                    {repoChoices.map(repo => {
-                                        const checked = draft.binding.repos?.includes(repo) ?? false;
-                                        return (
-                                            <label key={repo} className={`automation-chip${checked ? ' on' : ''}`}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={checked}
-                                                    onChange={event => {
-                                                        const current = draft.binding.repos ?? [];
-                                                        const next = event.target.checked ? [...current, repo] : current.filter(item => item !== repo);
-                                                        change({ binding: { ...draft.binding, repos: next.length > 0 ? next : undefined } });
-                                                    }}
-                                                />
-                                                {choiceLabel(repo)}
-                                            </label>
-                                        );
-                                    })}
-                                    <span className="automation-joiner">
-                                        {draft.binding.repos?.length ? '' : 'None selected: all repositories of all projects.'}
-                                    </span>
-                                </div>
-                            )}
-                            {actsOnWorktrees(trigger) && (
-                                <div className="flow-field automation-narrow-field">
-                                    <label className="automation-field-label" htmlFor={`${id}-field-5`}>
-                                        Branches
-                                    </label>
-                                    <Input
-                                        id={`${id}-field-5`}
-                                        mono
-                                        placeholder="All branches, or a pattern such as eng-*"
-                                        value={draft.conditions?.branchPattern ?? ''}
-                                        onChange={event => setConditions({ branchPattern: event.target.value || undefined })}
-                                    />
-                                </div>
-                            )}
-                        </FlowCard>
-                    </FlowSection>
-
-                    <FlowSection icon={<Filter size={14} />} kind="only-if">
-                        <FlowCard>
-                            <SectionHead
-                                tag="Only if"
-                                text={
-                                    hasConditions
-                                        ? manual
-                                            ? 'the button shows only when these conditions agree'
-                                            : 'the automation runs only when these conditions agree'
-                                        : manual
-                                          ? 'No conditions. The button always shows.'
-                                          : 'No conditions. Each match runs.'
-                                }
-                            />
-                            <ConditionEditor value={draft.conditions?.when} variables={triggerVariables(trigger)} onChange={when => setConditions({ when })} />
-                        </FlowCard>
-                    </FlowSection>
-
-                    <FlowSection icon={<Play size={13} />} kind="then" last>
-                        <div className="automation-then">
-                            <SectionHead tag="Then" text="in order. A failed action stops the run." />
-                            <ActionList
-                                actions={draft.actions}
-                                trigger={trigger}
-                                agents={agents}
-                                secrets={secretNames}
-                                repos={draft.binding.repos?.length ? draft.binding.repos : repos}
-                                required
-                                onChange={actions => change({ actions })}
-                            />
-                        </div>
-                    </FlowSection>
-
-                    {showSecrets && (
-                        <SecretFields
-                            secrets={draft.binding.secrets ?? {}}
-                            used={usedSecrets(draft)}
-                            onChange={secrets => change({ binding: { ...draft.binding, secrets: Object.keys(secrets).length > 0 ? secrets : undefined } })}
+            <div className="automations-scroll">
+                <div className="automation-editor">
+                    <div className="automation-editor-names">
+                        <input
+                            className="automation-name-input"
+                            value={draft.name}
+                            maxLength={80}
+                            aria-label="Name"
+                            placeholder="Name of the automation"
+                            onChange={event => change({ name: event.target.value })}
                         />
+                        <input
+                            className="automation-description-input"
+                            value={draft.description ?? ''}
+                            maxLength={1000}
+                            aria-label="Description"
+                            placeholder="Add a short description"
+                            onChange={event => change({ description: event.target.value || undefined })}
+                        />
+                    </div>
+                    {imported && (
+                        <p className="automation-note">
+                            An imported automation starts "Off". Read the trigger, the prompts, and the actions. Then save it and turn it on in the list.
+                        </p>
                     )}
-                </div>
+                    {error && <div className="form-error">{error}</div>}
+                    {notice && <div className="automation-notice">{notice}</div>}
 
-                <aside className="flow-side automation-side">
-                    <Card as="section">
-                        <CardHeader title="In short" />
-                        <CardBody className="flow-card-body">
-                            <p className="automation-summary">{automationSummary(draft, connectionName)}</p>
-                            {draft.status === 'dry-run' && !imported && (
-                                <p className="flow-field-note">Dry run: the automation records what it would do, and does nothing.</p>
-                            )}
-                            {[...problems, ...(warning ? [warning] : [])].map(problem => (
-                                <div key={problem} className="automation-side-warning">
-                                    <CircleAlert size={14} />
-                                    <span>{problem}</span>
-                                </div>
-                            ))}
-                        </CardBody>
-                    </Card>
-
-                    {(!manual || hasStartAgent) && (
-                        <Card as="section">
-                            <CardHeader
-                                title="Limits"
-                                description={manual ? 'A click is the approval, so a manual automation has no approval and no run limits.' : undefined}
-                            />
-                            {!manual && (
-                                <>
-                                    <CardBody className="flow-card-body automation-limit-row">
-                                        <div className="flow-field-label">Approval</div>
-                                        <ButtonGroup role="radiogroup" label="Approval" onKeyDown={radioGroupKeys}>
-                                            {(['auto', 'ask'] as const).map(value => (
-                                                <Button
-                                                    key={value}
-                                                    role="radio"
-                                                    aria-checked={draft.limits.approval === value}
-                                                    onClick={() => change({ limits: { ...draft.limits, approval: value } })}
-                                                >
-                                                    {value === 'auto' ? 'Run at once' : 'Ask first'}
-                                                </Button>
-                                            ))}
-                                        </ButtonGroup>
-                                        <div className="flow-field-note">
-                                            "Ask first": each run waits for you in the Automations view, and a notification tells you.
-                                        </div>
-                                    </CardBody>
-                                    <LimitRow
-                                        label="Tokens each day"
-                                        note="Claude Code only. No runs start after the limit until midnight."
-                                        control={
-                                            <LimitField
-                                                value={draft.limits.dailyTokens ?? null}
-                                                fallback={1_000_000}
-                                                min={TOKEN_LIMIT_MIN}
-                                                max={TOKEN_LIMIT_MAX}
-                                                step={TOKEN_LIMIT_STEP}
-                                                unit="tokens"
-                                                label="Tokens each day for this automation"
-                                                onSave={dailyTokens => change({ limits: { ...draft.limits, dailyTokens: dailyTokens ?? undefined } })}
-                                            />
-                                        }
+                    <div className="automation-editor-layout">
+                        <div className="automation-editor-main">
+                            <EditorSection number={1} title="Trigger" hint="What starts it">
+                                <div className="automation-trigger-line">
+                                    <span className="automation-joiner">{triggerLead(trigger)}</span>
+                                    <Select
+                                        className="automation-type-select"
+                                        aria-label="Trigger"
+                                        value={trigger.type}
+                                        options={TRIGGER_TYPES.map(item => ({ value: item.type, label: item.type === 'manual' ? 'Button' : item.label }))}
+                                        onChange={setTriggerType}
                                     />
-                                    <LimitRow
-                                        label="Pause at plan usage"
-                                        note="Claude or Codex, in percent. The limit for all automations also applies."
-                                        control={
-                                            <LimitField
-                                                value={draft.limits.pauseAtUsage ?? null}
-                                                fallback={70}
+                                    {trigger.type === 'task.new' && <TaskSourceFields draft={draft} change={change} />}
+                                    {trigger.type === 'manual' && (
+                                        <>
+                                            <span className="automation-joiner">on a</span>
+                                            <Select<ManualEntity>
+                                                className="automation-auto-select"
+                                                aria-label="Button on"
+                                                value={trigger.entity}
+                                                options={MANUAL_ENTITIES.map(item => ({ value: item.entity, label: item.label }))}
+                                                onChange={entity => applyTrigger({ ...trigger, entity })}
+                                            />
+                                        </>
+                                    )}
+                                </div>
+                                {trigger.type === 'task.new' && (
+                                    <div className="automation-field-grid">
+                                        <div className="flow-field">
+                                            <label className="automation-field-label" htmlFor={`${id}-field-1`}>
+                                                Label is any of
+                                            </label>
+                                            <Input
+                                                id={`${id}-field-1`}
+                                                placeholder="Any label"
+                                                defaultValue={trigger.labels?.join(', ') ?? ''}
+                                                onBlur={event => setTrigger({ labels: splitNames(event.target.value) })}
+                                            />
+                                        </div>
+                                        <div className="flow-field">
+                                            <label className="automation-field-label" htmlFor={`${id}-field-2`}>
+                                                Status is
+                                            </label>
+                                            <Input
+                                                id={`${id}-field-2`}
+                                                placeholder="Any status"
+                                                value={trigger.status ?? ''}
+                                                onChange={event => setTrigger({ status: event.target.value || undefined })}
+                                            />
+                                        </div>
+                                        <div className="flow-field">
+                                            <span className="automation-field-label">Assignee</span>
+                                            <Checkbox
+                                                className="automation-check-field"
+                                                label="Assigned to me"
+                                                checked={!!trigger.assignedToMe}
+                                                onChange={checked => setTrigger({ assignedToMe: checked || undefined })}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                {trigger.type === 'pr.comment' && (
+                                    <div className="automation-field-grid">
+                                        <div className="flow-field">
+                                            <label className="automation-field-label" htmlFor={`${id}-field-3`}>
+                                                Ignore these authors
+                                            </label>
+                                            <Input
+                                                id={`${id}-field-3`}
+                                                placeholder="GitHub logins, separated by commas"
+                                                defaultValue={trigger.ignoreAuthors?.join(', ') ?? ''}
+                                                onBlur={event => setTrigger({ ignoreAuthors: splitNames(event.target.value) })}
+                                            />
+                                        </div>
+                                        <div className="flow-field">
+                                            <span className="automation-field-label">Kind</span>
+                                            <Checkbox
+                                                className="automation-check-field"
+                                                title={'Only reviews, for example "Changes requested". Not single comments.'}
+                                                label="Only reviews"
+                                                checked={!!trigger.reviewsOnly}
+                                                onChange={checked => setTrigger({ reviewsOnly: checked || undefined })}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                {trigger.type === 'agent.done' && (
+                                    <Checkbox
+                                        label="Only when the branch has no open pull request"
+                                        checked={!!trigger.withoutPullRequest}
+                                        onChange={checked => setTrigger({ withoutPullRequest: checked || undefined })}
+                                    />
+                                )}
+                                {trigger.type === 'agent.needsInput' && (
+                                    <div className="automation-inline">
+                                        <span className="automation-field">
+                                            <label htmlFor={`${id}-idle-for`}>Run after the agent waits</label>
+                                            <Input
+                                                id={`${id}-idle-for`}
+                                                type="number"
+                                                min={0}
+                                                max={MAX_IDLE_FOR_MINUTES}
+                                                className="automation-number"
+                                                value={trigger.idleFor ?? 0}
+                                                onChange={event => {
+                                                    const minutes = Math.round(Number(event.target.value));
+                                                    setTrigger({ idleFor: minutes > 0 ? Math.min(minutes, MAX_IDLE_FOR_MINUTES) : undefined });
+                                                }}
+                                            />{' '}
+                                            minutes
+                                        </span>
+                                    </div>
+                                )}
+                                {trigger.type === 'usage.threshold' && (
+                                    <div className="automation-inline">
+                                        <span className="automation-field">
+                                            <label htmlFor={`${id}-usage-percent`}>Run at plan usage</label>
+                                            <Input
+                                                id={`${id}-usage-percent`}
+                                                type="number"
                                                 min={USAGE_LIMIT_MIN}
                                                 max={USAGE_LIMIT_MAX}
                                                 step={USAGE_LIMIT_STEP}
-                                                unit="%"
-                                                label="Pause this automation at plan usage, in percent"
-                                                onSave={pauseAtUsage => change({ limits: { ...draft.limits, pauseAtUsage: pauseAtUsage ?? undefined } })}
-                                            />
-                                        }
-                                    />
-                                    <LimitRow
-                                        label="Runs for each target"
-                                        note="For one pull request, worktree or task. This stops a loop such as fix, fail, fix."
-                                        control={
-                                            <Input
-                                                type="number"
-                                                min={1}
-                                                max={100}
-                                                aria-label="Runs for each target"
                                                 className="automation-number"
-                                                value={draft.limits.maxRunsPerTarget}
-                                                onChange={event => change({ limits: { ...draft.limits, maxRunsPerTarget: Number(event.target.value) } })}
+                                                value={trigger.percent}
+                                                onChange={event => setTrigger({ percent: Math.round(Number(event.target.value)) })}
+                                                onBlur={() => setTrigger({ percent: clampUsageLimit(trigger.percent) })}
+                                            />{' '}
+                                            %
+                                        </span>
+                                    </div>
+                                )}
+                                {trigger.type === 'schedule' && (
+                                    <div className="automation-schedule">
+                                        {DAY_NAMES.map((day, index) => (
+                                            <label key={day} className={`automation-day${trigger.days.includes(index) ? ' on' : ''}`}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={trigger.days.includes(index)}
+                                                    onChange={event =>
+                                                        setTrigger({
+                                                            days: event.target.checked
+                                                                ? [...trigger.days, index].sort()
+                                                                : trigger.days.filter(item => item !== index)
+                                                        })
+                                                    }
+                                                />
+                                                {day}
+                                            </label>
+                                        ))}
+                                        <span className="automation-joiner">at</span>
+                                        <Input
+                                            type="time"
+                                            aria-label="Time"
+                                            value={trigger.time}
+                                            onChange={event => setTrigger({ time: event.target.value })}
+                                        />
+                                    </div>
+                                )}
+                                {trigger.type === 'manual' && trigger.entity !== 'none' && (
+                                    <div className="automation-field-grid two">
+                                        <div className="flow-field">
+                                            <label className="automation-field-label" htmlFor={`${id}-field-4`}>
+                                                Button label
+                                            </label>
+                                            <Input
+                                                id={`${id}-field-4`}
+                                                value={trigger.button ?? ''}
+                                                maxLength={40}
+                                                placeholder={draft.name}
+                                                onChange={event => setTrigger({ button: event.target.value || undefined })}
                                             />
+                                        </div>
+                                        <div className="flow-field">
+                                            <span className="automation-field-label">{BUTTON_PLACES[trigger.entity]}</span>
+                                            <div className="automation-button-preview">
+                                                <span className="automation-button-sample">
+                                                    <Zap size={12} aria-hidden="true" />
+                                                    {trigger.button || draft.name || 'Button'}
+                                                </span>
+                                                <span>Runs when you click it</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                                {!(trigger.type === 'manual' && trigger.entity !== 'none') && <p className="automation-hint">{triggerNote(trigger)}</p>}
+                            </EditorSection>
+
+                            <EditorSection number={2} title="Where" hint={whereHint}>
+                                {actsOnTasks(trigger) ? (
+                                    <LabelRepoFields
+                                        rules={draft.binding.labelRepos ?? []}
+                                        repos={repoChoices}
+                                        repoLabel={choiceLabel}
+                                        fallback={draft.binding.repos?.[0] ?? ''}
+                                        onFallback={repo => change({ binding: { ...draft.binding, repos: repo ? [repo] : undefined } })}
+                                        onChange={rules => change({ binding: { ...draft.binding, labelRepos: rules.length > 0 ? rules : undefined } })}
+                                    />
+                                ) : singleRepo ? (
+                                    <div className="automation-trigger-line">
+                                        <Select
+                                            className="automation-wide-select"
+                                            aria-label="Repository"
+                                            value={draft.binding.repos?.[0] ?? ''}
+                                            options={[
+                                                { value: '', label: 'Select a repository' },
+                                                ...repoChoices.map(repo => ({ value: repo, label: choiceLabel(repo) }))
+                                            ]}
+                                            onChange={repo => change({ binding: { ...draft.binding, repos: repo ? [repo] : undefined } })}
+                                        />
+                                        {!needsRepo(draft) && <span className="automation-joiner">Optional for these actions.</span>}
+                                    </div>
+                                ) : (
+                                    <div className="flow-field">
+                                        <span className="automation-field-label">
+                                            Repositories
+                                            <span className="automation-field-count">
+                                                {' · '}
+                                                {selectedRepos.length > 0 ? `${selectedRepos.length} of ${repoChoices.length}` : 'all'}
+                                            </span>
+                                        </span>
+                                        <RepoTags repos={repoChoices} selected={selectedRepos} repoLabel={choiceLabel} onChange={setRepos} />
+                                    </div>
+                                )}
+                                {actsOnWorktrees(trigger) ? (
+                                    <div className="automation-field-grid two">
+                                        <div className="flow-field">
+                                            <label className="automation-field-label" htmlFor={`${id}-field-5`}>
+                                                Branches
+                                            </label>
+                                            <Input
+                                                id={`${id}-field-5`}
+                                                mono
+                                                placeholder="All branches, or a pattern such as eng-*"
+                                                value={draft.conditions?.branchPattern ?? ''}
+                                                onChange={event => setConditions({ branchPattern: event.target.value || undefined })}
+                                            />
+                                        </div>
+                                        {onlyIf}
+                                    </div>
+                                ) : (
+                                    onlyIf
+                                )}
+                                {hasConditions && (
+                                    <div className="flow-field">
+                                        <span className="automation-field-label">
+                                            Only if{' '}
+                                            <span className="automation-field-count">
+                                                {manual ? '· the button shows only when these agree' : '· the automation runs only when these agree'}
+                                            </span>
+                                        </span>
+                                        <ConditionEditor
+                                            value={draft.conditions?.when}
+                                            variables={triggerVariables(trigger)}
+                                            onChange={when => setConditions({ when })}
+                                        />
+                                    </div>
+                                )}
+                            </EditorSection>
+
+                            <EditorSection number={3} title="Actions" hint="In order. A failed action stops the run.">
+                                <ActionList
+                                    actions={draft.actions}
+                                    trigger={trigger}
+                                    agents={agents}
+                                    secrets={secretNames}
+                                    repos={draft.binding.repos?.length ? draft.binding.repos : repos}
+                                    required
+                                    onChange={actions => change({ actions })}
+                                />
+                            </EditorSection>
+
+                            {showSecrets && (
+                                <EditorSection
+                                    number={4}
+                                    title="Secrets"
+                                    hint="Values for the HTTP requests. They stay on this Mac. An export does not contain them."
+                                >
+                                    <SecretFields
+                                        secrets={draft.binding.secrets ?? {}}
+                                        used={usedSecrets(draft)}
+                                        onChange={secrets =>
+                                            change({ binding: { ...draft.binding, secrets: Object.keys(secrets).length > 0 ? secrets : undefined } })
                                         }
                                     />
-                                </>
+                                </EditorSection>
                             )}
-                            {hasStartAgent && (
-                                <LimitRow
-                                    label="Agents at the same time"
-                                    note="More runs wait."
-                                    control={
-                                        <Input
-                                            type="number"
-                                            min={1}
-                                            max={100}
-                                            aria-label="Agents at the same time"
-                                            className="automation-number"
-                                            value={draft.limits.maxRunning}
-                                            onChange={event => change({ limits: { ...draft.limits, maxRunning: Number(event.target.value) } })}
+                        </div>
+
+                        <aside className="automation-editor-side">
+                            <section className="automation-side-card">
+                                <h2 className="automation-side-title">In plain words</h2>
+                                <p className="automation-summary">{automationSummary(draft, connectionName)}</p>
+                                {draft.status === 'dry-run' && !imported && (
+                                    <p className="flow-field-note">Dry run: the automation records what it would do, and does nothing.</p>
+                                )}
+                                {[...problems, ...(warning ? [warning] : [])].map(problem => (
+                                    <div key={problem} className="automation-side-warning">
+                                        <CircleAlert size={14} />
+                                        <span>{problem}</span>
+                                    </div>
+                                ))}
+                                {previousId && (
+                                    <Button
+                                        className="automation-test-button"
+                                        icon={<Play size={12} fill="currentColor" />}
+                                        title="The test uses the saved version of the automation. It records what the automation would do, and does nothing."
+                                        onClick={event => void test(event.currentTarget)}
+                                    >
+                                        {testLabel}
+                                    </Button>
+                                )}
+                            </section>
+
+                            {previousId && (
+                                <section className="automation-side-card">
+                                    <h2 className="automation-side-title">Last runs</h2>
+                                    {runs.length === 0 ? (
+                                        <p className="flow-field-note">No runs yet.</p>
+                                    ) : (
+                                        <ul className="automation-side-runs">
+                                            {runs.map(run => (
+                                                <SideRun key={run.id} run={run} />
+                                            ))}
+                                        </ul>
+                                    )}
+                                    <Button variant="link" className="automation-see-runs" onClick={onCancel}>
+                                        See all runs
+                                    </Button>
+                                </section>
+                            )}
+
+                            {(!manual || hasStartAgent) && (
+                                <section className="automation-side-card">
+                                    <h2 className="automation-side-title">Limits</h2>
+                                    {manual && (
+                                        <p className="flow-field-note">A click is the approval, so a manual automation has no approval and no run limits.</p>
+                                    )}
+                                    {!manual && (
+                                        <>
+                                            <div className="automation-limit-row">
+                                                <div className="flow-field-label">Approval</div>
+                                                <ButtonGroup role="radiogroup" label="Approval" onKeyDown={radioGroupKeys}>
+                                                    {(['auto', 'ask'] as const).map(value => (
+                                                        <Button
+                                                            key={value}
+                                                            role="radio"
+                                                            aria-checked={draft.limits.approval === value}
+                                                            onClick={() => change({ limits: { ...draft.limits, approval: value } })}
+                                                        >
+                                                            {value === 'auto' ? 'Run at once' : 'Ask first'}
+                                                        </Button>
+                                                    ))}
+                                                </ButtonGroup>
+                                                <div className="flow-field-note">
+                                                    "Ask first": each run waits for you in the Automations view, and a notification tells you.
+                                                </div>
+                                            </div>
+                                            <LimitRow
+                                                label="Tokens each day"
+                                                note="Claude Code only. No runs start after the limit until midnight."
+                                                control={
+                                                    <LimitField
+                                                        value={draft.limits.dailyTokens ?? null}
+                                                        fallback={1_000_000}
+                                                        min={TOKEN_LIMIT_MIN}
+                                                        max={TOKEN_LIMIT_MAX}
+                                                        step={TOKEN_LIMIT_STEP}
+                                                        unit="tokens"
+                                                        label="Tokens each day for this automation"
+                                                        onSave={dailyTokens => change({ limits: { ...draft.limits, dailyTokens: dailyTokens ?? undefined } })}
+                                                    />
+                                                }
+                                            />
+                                            <LimitRow
+                                                label="Pause at plan usage"
+                                                note="Claude or Codex, in percent. The limit for all automations also applies."
+                                                control={
+                                                    <LimitField
+                                                        value={draft.limits.pauseAtUsage ?? null}
+                                                        fallback={70}
+                                                        min={USAGE_LIMIT_MIN}
+                                                        max={USAGE_LIMIT_MAX}
+                                                        step={USAGE_LIMIT_STEP}
+                                                        unit="%"
+                                                        label="Pause this automation at plan usage, in percent"
+                                                        onSave={pauseAtUsage =>
+                                                            change({ limits: { ...draft.limits, pauseAtUsage: pauseAtUsage ?? undefined } })
+                                                        }
+                                                    />
+                                                }
+                                            />
+                                            <LimitRow
+                                                label="Runs for each target"
+                                                note="For one pull request, worktree, or task. This stops a loop such as fix, fail, fix."
+                                                control={
+                                                    <Input
+                                                        type="number"
+                                                        min={1}
+                                                        max={100}
+                                                        aria-label="Runs for each target"
+                                                        className="automation-number"
+                                                        value={draft.limits.maxRunsPerTarget}
+                                                        onChange={event =>
+                                                            change({ limits: { ...draft.limits, maxRunsPerTarget: Number(event.target.value) } })
+                                                        }
+                                                    />
+                                                }
+                                            />
+                                        </>
+                                    )}
+                                    {hasStartAgent && (
+                                        <LimitRow
+                                            label="Agents at the same time"
+                                            note="More runs wait."
+                                            control={
+                                                <Input
+                                                    type="number"
+                                                    min={1}
+                                                    max={100}
+                                                    aria-label="Agents at the same time"
+                                                    className="automation-number"
+                                                    value={draft.limits.maxRunning}
+                                                    onChange={event => change({ limits: { ...draft.limits, maxRunning: Number(event.target.value) } })}
+                                                />
+                                            }
                                         />
-                                    }
-                                />
+                                    )}
+                                </section>
                             )}
-                        </Card>
-                    )}
-                </aside>
+                        </aside>
+                    </div>
+                </div>
             </div>
         </div>
     );
@@ -613,46 +725,120 @@ function triggerNote(trigger: Trigger): string {
     }
 }
 
-/** A section of the editor, with an icon on the line at the left. */
-function FlowSection({ icon, kind, last, children }: { icon: ReactNode; kind: string; last?: boolean; children: ReactNode }) {
+/** A numbered section of the editor: a card with a head (number, title, and hint) and a body. */
+function EditorSection({ number, title, hint, children }: { number: number; title: string; hint: string; children: ReactNode }) {
     return (
-        <section className={`flow-section ${kind}`}>
-            <div className="flow-rail">
-                <span className="flow-icon">{icon}</span>
-                {!last && <span className="flow-line" />}
-            </div>
-            <div className="flow-body">{children}</div>
+        <section className="automation-section-card">
+            <header className="automation-section-head">
+                <span className="automation-section-number">{number}</span>
+                <h2>{title}</h2>
+                <span className="automation-section-hint">{hint}</span>
+            </header>
+            <div className="automation-section-body">{children}</div>
         </section>
-    );
-}
-
-/** A card in a section of the editor. A combobox popover can show outside the card. */
-function FlowCard({ children }: { children: ReactNode }) {
-    return (
-        <Card className="flow-card">
-            <CardBody className="flow-card-body">{children}</CardBody>
-        </Card>
-    );
-}
-
-function SectionHead({ tag, text }: { tag: string; text: string }) {
-    return (
-        <div className="flow-section-head">
-            <span className="flow-tag">{tag}</span>
-            <span className="flow-section-text">{text}</span>
-        </div>
     );
 }
 
 function LimitRow({ label, note, control }: { label: string; note: string; control: ReactNode }) {
     return (
-        <CardBody className="flow-card-body automation-limit-row">
+        <div className="automation-limit-row">
             <div className="automation-limit-text">
                 <div className="flow-field-label">{label}</div>
                 <div className="flow-field-note">{note}</div>
             </div>
             {control}
-        </CardBody>
+        </div>
+    );
+}
+
+/** The color of the dot of each run status in "Last runs". */
+const RUN_DOT_TONES: Record<RunStatus, string> = {
+    pending: 'warning',
+    held: 'warning',
+    running: 'pending',
+    done: 'ok',
+    failed: 'danger',
+    skipped: 'warning',
+    'dry-run': 'info'
+};
+
+/** A pull request number ("#4052") or a task ID ("ENG-12205") at the start of a run target. */
+const TARGET_REF = /^(#\d+|[A-Z][A-Z0-9]*-\d+)\b/;
+
+/** A run in "Last runs": the target, the result, and the age. */
+function SideRun({ run }: { run: AutomationRun }) {
+    const ref = TARGET_REF.exec(run.event.label)?.[1];
+    const result = run.detail?.split('\n').find(line => line.trim()) ?? '';
+    return (
+        <li className="automation-side-run">
+            <span className={cx('automation-side-run-dot', `tone-${RUN_DOT_TONES[run.status]}`)} aria-hidden="true" />
+            <span className="automation-side-run-text">
+                <span className="automation-side-run-target" title={run.event.label}>
+                    {ref ? <code>{ref}</code> : run.event.label}
+                    {run.status !== 'done' && (
+                        <span className={cx('automation-side-run-status', `tone-${RUN_DOT_TONES[run.status]}`)}>{statusWord(run.status)}</span>
+                    )}
+                </span>
+                {result && (
+                    <span className="automation-side-run-result" title={run.detail}>
+                        {result}
+                    </span>
+                )}
+            </span>
+            <Age date={new Date(run.updatedAt).toISOString()} />
+        </li>
+    );
+}
+
+function statusWord(status: RunStatus): string {
+    const words: Record<RunStatus, string> = {
+        pending: 'waiting for approval',
+        held: 'waiting',
+        running: 'running',
+        done: 'done',
+        failed: 'failed',
+        skipped: 'skipped',
+        'dry-run': 'dry run'
+    };
+    return words[status];
+}
+
+interface RepoTagsProps {
+    repos: string[];
+    selected: string[];
+    repoLabel(repo: string): string;
+    onChange(next: string[]): void;
+}
+
+/** The repositories of a worktree automation: a tag for each selected repository, and a searchable list to add more. */
+function RepoTags({ repos, selected, repoLabel, onChange }: RepoTagsProps) {
+    const [openRequest, setOpenRequest] = useState(0);
+    return (
+        <div className="automation-tag-field">
+            {selected.map(repo => (
+                <span key={repo} className="automation-tag">
+                    {repoLabel(repo)}
+                    <button type="button" aria-label={`Remove ${repoLabel(repo)}`} onClick={() => onChange(selected.filter(item => item !== repo))}>
+                        <X size={12} />
+                    </button>
+                </span>
+            ))}
+            {selected.length === 0 && <span className="automation-tag-empty">All repositories of all projects</span>}
+            <Button variant="ghost" size="sm" className="automation-link-button" icon={<Plus size={13} />} onClick={() => setOpenRequest(count => count + 1)}>
+                Add
+            </Button>
+            <Combobox
+                className="automation-tag-picker"
+                value={undefined}
+                values={selected}
+                openRequest={openRequest}
+                groups={[{ label: '', items: repos.map(repo => ({ value: repo, label: repoLabel(repo) })) }]}
+                placeholder=""
+                searchPlaceholder="Search repositories"
+                aria-label="Add a repository"
+                onChange={repo => onChange(selected.includes(repo) ? selected.filter(item => item !== repo) : [...selected, repo])}
+            />
+        </div>
     );
 }
 
@@ -822,11 +1008,8 @@ function SecretFields({ secrets, used, onChange }: SecretProps) {
                 : 'The name must start with a letter or _, then have letters, digits and _ only.';
     const remove = (name: string) => onChange(Object.fromEntries(Object.entries(secrets).filter(([key]) => key !== name)));
     return (
-        <SettingsGroup
-            title="Secrets"
-            description="Values for the HTTP requests, for example a token. Use {{secret.NAME}} in the address, a header or the body. They stay on this Mac in the automation file. An export does not contain them, and the run history shows •••."
-            card
-        >
+        <div className="automation-secrets">
+            <p className="automation-hint">Use {'{{secret.NAME}}'} in the address, a header, or the body. The run history shows •••.</p>
             {names.map(name => (
                 <SettingsRow key={name} label={name} description={used.includes(name) ? undefined : 'No HTTP request uses this secret.'}>
                     <div className="automation-label-repo">
@@ -879,6 +1062,6 @@ function SecretFields({ secrets, used, onChange }: SecretProps) {
                     {nameProblem && <div className="automation-warning">{nameProblem}</div>}
                 </div>
             </SettingsRow>
-        </SettingsGroup>
+        </div>
     );
 }

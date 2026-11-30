@@ -13804,16 +13804,446 @@ button.pr-summary-cell:hover {
     overflow-y: auto;
 }
 
-.automations-intro {
-    margin: 0 0 24px;
-}
-
-.automation-row-actions,
 .automation-run-actions,
 .automation-action-tools {
     display: flex;
     align-items: center;
     gap: 6px;
+}
+
+/*
+ * The list page of the automations. The page has a large title instead of the page header. The title area is in the
+ * title bar area, so a drag on it moves the window.
+ */
+.automations-page {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 36px var(--gutter) 56px;
+}
+
+.automations-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 24px;
+    -webkit-app-region: drag;
+}
+
+.automations-head button {
+    -webkit-app-region: no-drag;
+}
+
+.automations-head h1 {
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.automations-head p {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.automations-head-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+/* A small status dot. The color comes from the element around it. */
+.automations-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.automations-run-bar,
+.automations-card {
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: var(--card);
+}
+
+.automations-run-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 24px;
+    min-height: 52px;
+    padding: 8px 8px 8px 16px;
+    box-sizing: border-box;
+    font-size: 13px;
+}
+
+.automations-run-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.automations-run-state.running .automations-dot {
+    color: var(--ok);
+}
+
+.automations-run-state.paused .automations-dot {
+    color: var(--muted);
+}
+
+.automations-run-fact {
+    color: var(--muted);
+}
+
+.button.automations-run-settings {
+    margin-left: auto;
+    color: var(--accent-soft-text);
+}
+
+.automations-run-panel {
+    padding: 0 16px 4px;
+    border-top: 1px solid var(--border);
+}
+
+.automations-section {
+    margin-top: 24px;
+}
+
+.automations-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.automations-section-title {
+    margin: 0 0 10px;
+    color: var(--text-strong);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.automations-section-head .automations-section-title {
+    margin: 0;
+}
+
+.automations-section-description,
+.automations-none {
+    margin: 0 0 10px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.automations-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.automations-filter-count {
+    margin-left: 6px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.filter-field.automations-filter {
+    width: 320px;
+}
+
+/* A row of an automation: the icon, the name and the trigger, the last run, and the actions. */
+.automation-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 240px) auto;
+    align-items: center;
+    gap: 16px;
+    padding: 0 16px 0 0;
+}
+
+.automation-item + .automation-item,
+.automations-pending + .automations-pending,
+.automation-run-row + .automation-run-row {
+    border-top: 1px solid var(--border);
+}
+
+.automation-item-open {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    padding: 18px 0 18px 18px;
+    border: 0;
+    border-radius: var(--card-radius) 0 0 var(--card-radius);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.automation-item-open:hover .automation-item-name {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.automation-item-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: var(--accent-soft-bg);
+    color: var(--accent-soft-text);
+}
+
+.automation-item.off .automation-item-icon {
+    background: var(--tone-neutral-bg);
+    color: var(--muted);
+}
+
+.automation-item-text,
+.automations-pending-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.automation-item-name {
+    overflow: hidden;
+    color: var(--text-strong);
+    font-size: 14.5px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-item.off .automation-item-name {
+    color: var(--text);
+}
+
+.automation-item-meta {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-item .automation-warning {
+    margin-top: 4px;
+}
+
+.automation-last-run {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: 13px;
+}
+
+.automation-last-run.never {
+    color: var(--muted);
+}
+
+.automation-last-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+}
+
+.automation-last-status .age {
+    color: inherit;
+}
+
+.automation-last-result {
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* The status of an automation: a pill that opens a menu with "On", "Dry run", and "Off". */
+.automation-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    box-sizing: border-box;
+    height: var(--control-height-lg);
+    padding: 0 10px 0 12px;
+    border: 1px solid var(--control-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--control-font-size);
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.automation-status-pill:hover {
+    background: var(--hover);
+}
+
+.automation-status-pill.status-on {
+    border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+    background: var(--tone-success-bg);
+    color: var(--tone-success-text);
+}
+
+.automation-status-pill.status-dry-run {
+    border-color: color-mix(in srgb, var(--info) 30%, transparent);
+    background: var(--tone-info-bg);
+    color: var(--tone-info-text);
+}
+
+/* "Off" shows a ring instead of a dot. */
+.automation-status-pill.status-off .automations-dot {
+    box-sizing: border-box;
+    border: 1.5px solid currentColor;
+    background: transparent;
+}
+
+.automations-pending {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px 14px 18px;
+}
+
+/* The run history: a table with the status, the automation, the target, the result, and the age. */
+.automation-run-row {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 200px) minmax(0, 1fr) minmax(0, 260px) auto;
+    align-items: center;
+    gap: 16px;
+    min-height: 50px;
+    padding: 8px 18px;
+    box-sizing: border-box;
+    font-size: 13px;
+}
+
+.automation-run-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+}
+
+.automation-run-name {
+    overflow: hidden;
+    color: var(--text-strong);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-run-target {
+    overflow: hidden;
+    color: var(--text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-run-target code {
+    font-size: 12px;
+}
+
+.automation-run-result {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.automation-run-end {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    min-width: 32px;
+}
+
+/* The buttons of a run show when the pointer or the focus is on the row. */
+.automation-run-buttons {
+    display: none;
+    gap: 6px;
+}
+
+.automation-run-row:hover .automation-run-buttons,
+.automation-run-row:focus-within .automation-run-buttons {
+    display: flex;
+}
+
+.automation-run-age {
+    min-width: 24px;
+    text-align: right;
+}
+
+/* The fixed status colors of the runs (docs/design: the accent never shows a status). */
+.automation-last-status.tone-ok,
+.automation-run-status.tone-ok {
+    color: var(--ok);
+}
+
+.automation-last-status.tone-danger,
+.automation-run-status.tone-danger {
+    color: var(--danger);
+}
+
+.automation-last-status.tone-warning,
+.automation-run-status.tone-warning {
+    color: var(--warning);
+}
+
+.automation-last-status.tone-pending,
+.automation-run-status.tone-pending {
+    color: var(--pending);
+}
+
+.automation-last-status.tone-info,
+.automation-run-status.tone-info {
+    color: var(--info);
+}
+
+@media (max-width: 860px) {
+    .automation-item {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .automation-last-run {
+        display: none;
+    }
+
+    .automation-run-row {
+        grid-template-columns: 90px minmax(0, 1fr) auto;
+    }
+
+    .automation-run-name,
+    .automation-run-result {
+        display: none;
+    }
 }
 
 .automation-notice {
@@ -13846,9 +14276,393 @@ button.pr-summary-cell:hover {
 }
 
 /*
- * The automation editor. It uses the page layout of a plan (.flow-page, .flow-layout, .flow-card). The sections
- * "When", "Where", "Only if" and "Then" sit on a line with an icon at the left.
+ * The automation editor: a top bar with the back button, the status, "Cancel", and "Save". Under it, the name, and
+ * the numbered section cards "Trigger", "Where", and "Actions", with a side panel at the right.
  */
+.automation-editor-view {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+/* The top bar is also the title bar, so the window moves with it. */
+.automation-editor-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-sizing: border-box;
+    height: var(--page-header-height);
+    padding: 0 12px 0 var(--gutter);
+    border-bottom: 1px solid var(--border);
+    -webkit-app-region: drag;
+}
+
+.automation-editor-bar button {
+    -webkit-app-region: no-drag;
+}
+
+.app.sidebar-collapsed .automation-editor-bar {
+    padding-left: calc(var(--titlebar-inset) + 12px);
+}
+
+.automation-editor-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.automation-editor-bar-divider {
+    width: 1px;
+    height: 20px;
+    margin: 0 4px;
+    background: var(--border);
+}
+
+.automation-editor {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 32px var(--gutter) 64px;
+}
+
+.automation-editor-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    align-items: start;
+    gap: 24px;
+    margin-top: 24px;
+}
+
+.automation-editor-main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.automation-editor-side {
+    position: sticky;
+    top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+@media (max-width: 960px) {
+    .automation-editor-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .automation-editor-side {
+        position: static;
+    }
+}
+
+.automation-name-input {
+    margin: 0 0 0 -6px;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    outline: none;
+    background: none;
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.automation-name-input:hover {
+    border-color: var(--border);
+}
+
+.automation-name-input:focus {
+    border-color: var(--accent);
+    background: var(--bg);
+}
+
+/* A numbered section: a card with a head line and a body. */
+.automation-section-card,
+.automation-side-card {
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: var(--card);
+}
+
+.automation-section-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+}
+
+.automation-section-head h2 {
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.automation-section-number {
+    display: inline-grid;
+    flex: none;
+    align-self: center;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--accent-soft-bg);
+    color: var(--accent-soft-text);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.automation-section-hint {
+    min-width: 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.automation-section-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 18px;
+}
+
+.automation-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.automation-field-count {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.automation-field-grid.two {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+/* The preview of the button of a manual automation. */
+.automation-button-preview {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    min-height: var(--control-height-lg);
+    padding: 4px 10px;
+    border: 1px dashed var(--border);
+    border-radius: var(--control-radius);
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.automation-button-sample {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: var(--accent-soft-bg);
+    color: var(--accent-soft-text);
+    font-weight: 500;
+}
+
+/* A field with removable tags, for example the repositories. */
+.automation-tag-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--bg);
+}
+
+.automation-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 4px 0 10px;
+    border-radius: 5px;
+    background: var(--raised);
+    color: var(--text-strong);
+    font-size: 13px;
+}
+
+.automation-tag button {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.automation-tag button:hover {
+    background: var(--hover);
+    color: var(--text-strong);
+}
+
+.automation-tag-empty {
+    padding: 0 6px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* The list of the repositories opens from the "Add" button. Its own button is not visible. */
+.automation-tag-field .combobox.automation-tag-picker {
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+    opacity: 0;
+}
+
+.button.automation-link-button {
+    color: var(--accent-soft-text);
+}
+
+.automation-braces {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.automation-only-if {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    box-sizing: border-box;
+    height: var(--control-height-lg);
+    padding: 0 4px 0 12px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* The side panel: "In plain words", "Last runs", and "Limits". */
+.automation-side-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+}
+
+.automation-side-title {
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.button.automation-test-button {
+    justify-content: center;
+}
+
+.automation-side-runs {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.automation-side-run {
+    display: grid;
+    grid-template-columns: 7px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12.5px;
+}
+
+.automation-side-run-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    transform: translateY(-1px);
+}
+
+.automation-side-run-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.automation-side-run-target {
+    overflow: hidden;
+    color: var(--text-strong);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-side-run-target code {
+    font-size: 11.5px;
+}
+
+.automation-side-run-status {
+    margin-left: 6px;
+}
+
+.automation-side-run-result {
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.automation-side-run-dot.tone-ok,
+.automation-side-run-status.tone-ok {
+    color: var(--ok);
+}
+
+.automation-side-run-dot.tone-danger,
+.automation-side-run-status.tone-danger {
+    color: var(--danger);
+}
+
+.automation-side-run-dot.tone-warning,
+.automation-side-run-status.tone-warning {
+    color: var(--warning);
+}
+
+.automation-side-run-dot.tone-pending,
+.automation-side-run-status.tone-pending {
+    color: var(--pending);
+}
+
+.automation-side-run-dot.tone-info,
+.automation-side-run-status.tone-info {
+    color: var(--info);
+}
+
+.button.automation-see-runs {
+    align-self: flex-start;
+}
+
+.automation-secrets {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
 
 .automation-editor-names {
     display: flex;
@@ -13880,23 +14694,13 @@ button.pr-summary-cell:hover {
     color: var(--text-strong);
 }
 
-.automation-editor-head .flow-title-row {
-    align-items: flex-start;
-}
-
-/* The status switch, Cancel, and Save are on the same line as the name. */
-.automation-status-switch,
-.automation-editor-head .flow-title-row > .button {
-    margin-top: 3px;
-}
-
 /* The selected status has the color of the status. */
 .automation-status-switch > .button.status-on[aria-checked="true"] {
     color: var(--ok);
 }
 
 .automation-status-switch > .button.status-dry-run[aria-checked="true"] {
-    color: var(--purple);
+    color: var(--info);
 }
 
 .automation-status-dot {
@@ -13906,9 +14710,10 @@ button.pr-summary-cell:hover {
     background: currentColor;
 }
 
-.automation-editor-head .form-error,
+.automation-editor .form-error,
+.automation-editor .automation-notice,
 .automation-note {
-    margin: 10px 0 0;
+    margin: 12px 0 0;
 }
 
 .automation-note {
@@ -14019,13 +14824,6 @@ button.pr-summary-cell:hover {
     font-size: 12.5px;
 }
 
-.automation-then {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding-top: 6px;
-}
-
 /* The fields */
 
 .automation-trigger-line {
@@ -14064,10 +14862,6 @@ button.pr-summary-cell:hover {
     color: var(--muted);
     font-size: 12px;
     font-weight: 500;
-}
-
-.automation-narrow-field {
-    max-width: 320px;
 }
 
 /* A checkbox in a grid of fields. It is in the middle of the height of a field. */
@@ -14190,39 +14984,63 @@ button.pr-summary-cell:hover {
 
 /* The actions */
 
-.card-header.automation-action-head {
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 10px;
+/* An action: a card with a head (icon, title, and tools) and the fields. A collapsed card shows a short summary. */
+.automation-action {
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: var(--card);
 }
 
-.automation-action-number {
+.automation-action-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 8px 8px 12px;
+}
+
+.automation-action:not(.collapsed) .automation-action-head {
+    border-bottom: 1px solid var(--border);
+}
+
+.automation-action-toggle {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.automation-action-icon {
     display: inline-grid;
     flex: none;
     place-items: center;
-    min-width: 24px;
-    height: 24px;
-    padding: 0 6px;
-    border-radius: 999px;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
     background: var(--raised);
+    color: var(--text);
+}
+
+.automation-action-title {
+    flex: none;
     color: var(--text-strong);
-    font-size: 11.5px;
+    font-size: 14px;
     font-weight: 600;
 }
 
-.automation-action-description {
-    flex: 1 1 160px;
-    min-width: 0;
+.automation-action-summary {
+    overflow: hidden;
     color: var(--muted);
-    font-size: 12.5px;
-}
-
-.input.automation-status-input {
-    flex: 1 1 160px;
-}
-
-.automation-action-head:has(.automation-status-input) .automation-action-description {
-    display: none;
+    font-size: 13.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .automation-action-tools {
@@ -14235,11 +15053,76 @@ button.pr-summary-cell:hover {
 .automation-action-body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
+    padding: 16px;
 }
 
 .automation-action-body:empty {
     display: none;
+}
+
+/* An "If" action: the condition at the top, then the "Then" and "Otherwise" steps. */
+.automation-if {
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: color-mix(in srgb, var(--bg) 40%, var(--card));
+}
+
+.automation-if-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 10px 10px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.automation-if-tag {
+    flex: none;
+    margin-top: 5px;
+    color: var(--accent-soft-text);
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+
+.automation-if-condition {
+    flex: 1;
+    min-width: 0;
+}
+
+.automation-if-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px 16px;
+}
+
+/* The "Add step" button of a "Then" or an "Otherwise" list. */
+.automation-add-step.select-button {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: 6px;
+    height: var(--control-height);
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--control-radius);
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.automation-add-step.select-button > svg {
+    margin-left: 0;
+}
+
+.automation-add-step.select-button:hover,
+.automation-add-step.select-button.on {
+    background: var(--hover);
+    color: var(--text-strong);
 }
 
 /* The prompt: a header, the text and the variables in one box. */
@@ -14255,7 +15138,11 @@ button.pr-summary-cell:hover {
 }
 
 .automation-prompt-head {
-    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px 4px 12px;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
     color: var(--muted);
@@ -14263,17 +15150,10 @@ button.pr-summary-cell:hover {
     font-weight: 500;
 }
 
-.automation-prompt-head.with-tabs {
+.automation-prompt-tools {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-block: 4px;
-}
-
-.automation-prompt-head .markdown-editor-tabs button {
-    padding: 2px 8px;
-    font-size: 12px;
+    gap: 2px;
 }
 
 /* The preview has the same minimum height and padding as the text field, so the box does not jump. */
@@ -14311,9 +15191,9 @@ button.pr-summary-cell:hover {
     outline: none;
     background: none;
     color: var(--text-strong);
-    font-family: "JetBrains Mono", ui-monospace, monospace;
-    font-size: 12px;
-    line-height: 1.5;
+    font: inherit;
+    font-size: 13.5px;
+    line-height: 1.55;
     resize: vertical;
 }
 
@@ -14397,13 +15277,14 @@ button.pr-summary-cell:hover {
     justify-content: center;
     gap: 6px;
     width: 100%;
-    height: var(--control-height-lg);
+    height: 40px;
     padding: 0 12px;
-    border: 1px dashed var(--border);
+    border: 1px solid var(--border);
     border-radius: 10px;
     background: none;
-    color: var(--muted);
+    color: var(--text-strong);
     font: inherit;
+    font-weight: 500;
     cursor: pointer;
 }
 
@@ -14419,12 +15300,6 @@ button.pr-summary-cell:hover {
 }
 
 /* The panel at the right */
-
-.automation-side {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
 
 .automation-summary {
     margin: 0;
@@ -17491,17 +18366,17 @@ button.pr-summary-cell:hover {
 }
 
 /* The "then" and "else" lists of an "If" action. */
-.automation-branch {
-    padding-left: 12px;
-    border-left: 2px solid var(--border);
-}
 
 .automation-branch-title {
-    margin-bottom: 4px;
     color: var(--muted);
     font-size: 11.5px;
     font-weight: 600;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
+}
+
+.automation-branch-title.then {
+    color: var(--ok);
 }
 
 .input.automation-http-url {
