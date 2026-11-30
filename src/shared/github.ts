@@ -568,10 +568,20 @@ export interface RequestedReviewer {
     name?: string;
 }
 
-/** The users and the labels that the user can add to the pull requests of a repository. */
+/** A team that can review the pull requests of a repository. */
+export interface GitHubTeam {
+    /** The slug of the team, for example "platform". */
+    slug: string;
+    /** The name of the team, for example "Platform". */
+    name: string;
+}
+
+/** The users, the teams and the labels that the user can add to the pull requests of a repository. */
 export interface PullRequestCandidates {
     users: GitHubUser[];
     labels: GitHubLabel[];
+    /** The teams that can review. Only GitHub gives teams. */
+    teams?: GitHubTeam[];
 }
 
 /** An issue or a pull request that a comment can link to with "#123". */

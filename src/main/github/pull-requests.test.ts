@@ -9,6 +9,7 @@ import {
     fetchCommitFiles,
     fetchFileVersions,
     fetchPullRequest,
+    fetchPullRequestCandidates,
     fetchPullRequestFiles,
     fetchPullRequests,
     fetchRepositories,
@@ -54,6 +55,25 @@ describe('fetchPullRequest', () => {
             queryHas(call, 'timelineItems') ? { repository: { pullRequest: null } } : Promise.reject(new GitHubError('GitHub returned 502.', 502))
         );
         await expect(fetchPullRequest(client, repo, 7)).rejects.toMatchObject({ status: 502 });
+    });
+});
+
+describe('fetchPullRequestCandidates', () => {
+    const graphql = { repository: { assignableUsers: { nodes: [{ login: 'ann', name: '' }] }, labels: { nodes: [{ name: 'bug', color: 'f00' }] } } };
+
+    it('gives the users, the labels, and the teams with access to the repository', async () => {
+        const { client, calls } = fakeClient(call => (call.kind === 'paginate' ? [{ slug: 'core', name: 'Core', id: 4, permission: 'push' }] : graphql));
+        await expect(fetchPullRequestCandidates(client, repo)).resolves.toEqual({
+            users: [{ login: 'ann' }],
+            labels: [{ name: 'bug', color: 'f00' }],
+            teams: [{ slug: 'core', name: 'Core' }]
+        });
+        expect(calls.find(call => call.kind === 'paginate')?.path).toBe('/repos/acme/api/teams?per_page=100');
+    });
+
+    it('gives no teams when GitHub refuses the list of teams', async () => {
+        const { client } = fakeClient(call => (call.kind === 'paginate' ? Promise.reject(new GitHubError('Not Found', 404)) : graphql));
+        await expect(fetchPullRequestCandidates(client, repo)).resolves.toMatchObject({ teams: [] });
     });
 });
 

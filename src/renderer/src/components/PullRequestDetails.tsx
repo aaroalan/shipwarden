@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Pencil, Plus, Search, Settings2, Users, X } from 'lucide-react';
-import { targetKey, type GitHubLabel, type PullRequest, type RepoTarget } from '@shared/github';
+import { targetKey, type GitHubLabel, type PullRequest, type RepoTarget, type RequestedReviewer } from '@shared/github';
 import { changePullRequest } from '../github/pull-request-mutations';
 import { keyRoots } from '../query-client';
 import { errorText, optionalErrorText } from '../util';
@@ -13,7 +13,7 @@ import { isDraftRunning, stopDraft } from '../app/agent-drafts';
 import { Button, Card, Chip as UiChip, type ChipTone, IconButton, Input, labelIndex } from './ui';
 
 /**
- * The users and the labels that the user can add to the pull requests of a repository. The list loads when the user
+ * The users, the teams and the labels that the user can add to the pull requests of a repository. The list loads when the user
  * first opens a picker, and then one time for each repository and session.
  */
 function useCandidates(target: RepoTarget) {
@@ -254,6 +254,9 @@ function Chip({
     );
 }
 
+/** The start of the value of a team in the reviewer picker. */
+const TEAM_PREFIX = 'team:';
+
 const REVIEW_STATE: Record<string, string> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes requested', COMMENTED: 'commented', DISMISSED: 'dismissed' };
 
 /** The chip tone of each review state. Only "changes requested" uses the review tone. */
@@ -366,6 +369,8 @@ export function PullRequestMeta({
 
     const reviewed = reviewedBy(pr);
     const requestedUsers = new Set(shown.reviewRequests.filter(item => item.kind === 'user').map(item => item.login));
+    // The reviewer picker has users and teams. A team value is "team:" and the slug. A login cannot have ":".
+    const requestedReviewers = new Set(shown.reviewRequests.map(item => (item.kind === 'team' ? `${TEAM_PREFIX}${item.login}` : item.login)));
     const assigned = new Set(shown.assignees.map(user => user.login));
     const labelled = new Set(shown.labels.map(label => label.name));
 
@@ -376,6 +381,20 @@ export function PullRequestMeta({
     const withCurrent = (options: PickerOption[], current: Iterable<string>): PickerOption[] => {
         const known = new Set(options.map(option => option.value));
         return [...options, ...[...current].filter(value => !known.has(value)).map(value => ({ value, label: value }))];
+    };
+    // The teams of the candidate list, and the requested teams that the list does not have, come before the users.
+    const teamOptions = (): PickerOption[] => {
+        const teams = new Map((candidates?.teams ?? []).map(team => [team.slug, team.name]));
+        for (const item of shown.reviewRequests) {
+            if (item.kind === 'team' && !teams.has(item.login)) teams.set(item.login, item.name ?? item.login);
+        }
+        return [...teams].map(([slug, name]) => ({ value: `${TEAM_PREFIX}${slug}`, label: name, detail: 'Team' }));
+    };
+    const reviewerOf = (value: string): RequestedReviewer => {
+        if (!value.startsWith(TEAM_PREFIX)) return { kind: 'user', login: value };
+        const slug = value.slice(TEAM_PREFIX.length);
+        const name = candidates?.teams?.find(team => team.slug === slug)?.name;
+        return name ? { kind: 'team', login: slug, name } : { kind: 'team', login: slug };
     };
     const labelOptions = (labels: GitHubLabel[]): PickerOption[] =>
         withCurrent(
@@ -404,12 +423,12 @@ export function PullRequestMeta({
                         <MultiPicker
                             textTrigger={card}
                             title="Ask for a review"
-                            options={withCurrent(userOptions(pr.author?.login), requestedUsers)}
-                            selected={requestedUsers}
+                            options={[...teamOptions(), ...withCurrent(userOptions(pr.author?.login), requestedUsers)]}
+                            selected={requestedReviewers}
                             loading={!candidates}
                             error={loadError}
                             onOpen={load}
-                            onToggle={(login, add) => onChange({ kind: 'reviewer', reviewer: { kind: 'user', login }, add })}
+                            onToggle={(value, add) => onChange({ kind: 'reviewer', reviewer: reviewerOf(value), add })}
                         />
                     )
                 }
