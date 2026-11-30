@@ -49,6 +49,8 @@ export const keyRoots = {
     issueReferences: ['github', 'issueReferences'],
     /** The issue or the pull request with a number, by repository and number. */
     issueReference: ['github', 'issueReference'],
+    /** The one-sentence summary of a pull request from an agent, by worktree, number and head commit. The automations use it. */
+    pullRequestSummary: ['automations', 'pullRequestSummary'],
     /** The pull request and CI state of each branch of a repository. */
     branchSummaries: ['github', 'branchSummaries'],
     /** The newest merged pull request of each branch of a repository. */

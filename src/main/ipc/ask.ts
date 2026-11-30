@@ -4,7 +4,16 @@ import { app, ipcMain } from 'electron';
 import { IpcChannels } from '@shared/api';
 import { folderNote, isWorktreeAsk, parseClaudeJson, printCommand, type AskAgentRequest, type AskAgentResult } from '@shared/ask-agent';
 import { agentProgramOf } from '@shared/agent-programs';
-import { cleanDraft, commitDraftPrompt, pullRequestDraftPrompt, resolveDraftSettings, type DraftRequest, type DraftResult } from '@shared/drafts';
+import {
+    cleanDraft,
+    cleanSummary,
+    commitDraftPrompt,
+    pullRequestDraftPrompt,
+    pullRequestSummaryPrompt,
+    resolveDraftSettings,
+    type DraftRequest,
+    type DraftResult
+} from '@shared/drafts';
 import type { RepoRef } from '@shared/github';
 import { agentForRepo, type AgentDefinition } from '@shared/settings';
 import type { Services } from '../services';
@@ -72,6 +81,7 @@ async function draft(deps: AskIpcDependencies, request: DraftRequest): Promise<D
     const cwd = await deps.projectWorktrees.check(request?.worktree);
     const repoPath = await deps.projectWorktrees.repoOf(cwd);
     const settings = await deps.settings.get();
+    if (request?.kind === 'pullRequestSummary') return summary(deps, request, cwd, agentForRepo(settings, repoPath));
     const draftSettings = resolveDraftSettings(settings.drafts, repoPath ? settings.repos[repoPath]?.drafts : undefined);
     const prompt =
         request?.kind === 'pullRequest'
@@ -81,6 +91,27 @@ async function draft(deps: AskIpcDependencies, request: DraftRequest): Promise<D
     const answer = await runPrint(deps, String(request?.id ?? ''), agent, printCommand(agent.command), prompt, cwd);
     const text = cleanDraft(answer);
     if (!text) throw new Error(`${agent.name} gave an empty draft.`);
+    return { agent: agent.name, text };
+}
+
+/**
+ * Asks the agent for one sentence about the pull request of a worktree branch. The prompt has the title and the
+ * description of the pull request, and the diff of the branch. Without a diff (for example after a merge), the title
+ * and the description must be known.
+ */
+async function summary(deps: AskIpcDependencies, request: DraftRequest, cwd: string, agent: AgentDefinition): Promise<DraftResult> {
+    const title = typeof request.pullRequest?.title === 'string' ? request.pullRequest.title : undefined;
+    const body = typeof request.pullRequest?.body === 'string' ? request.pullRequest.body : undefined;
+    let git: Awaited<ReturnType<typeof deps.gitChanges.pullRequestDraftInput>> | undefined;
+    try {
+        git = await deps.gitChanges.pullRequestDraftInput(cwd);
+    } catch (error) {
+        if (!title) throw error;
+    }
+    const prompt = pullRequestSummaryPrompt({ title, body, git });
+    const answer = await runPrint(deps, String(request.id ?? ''), agent, printCommand(agent.command), prompt, cwd);
+    const text = cleanSummary(answer);
+    if (!text) throw new Error(`${agent.name} gave an empty summary.`);
     return { agent: agent.name, text };
 }
 

@@ -534,6 +534,7 @@ function IfBlock({
                         value={action.condition}
                         variables={triggerVariables(trigger)}
                         emptyText="No condition: the 'then' steps always run."
+                        repos={repos}
                         onChange={condition => onChange({ ...action, condition: condition ?? { all: [] } })}
                     />
                 </div>

@@ -260,6 +260,8 @@ export class HeadlessEngine {
         // The task of the worktree needs the task managers. Only the app runs them.
         if (usesVariable(automation, 'task.')) labels.push('the task variables');
         if (usesVariable(automation, 'checks') && !this.options.checks) labels.push('the checks variable');
+        // The summary of a pull request needs an agent in print mode. Only the app runs it.
+        if (usesVariable(automation, 'pr.summary')) labels.push('the pull request summary');
         return labels;
     }
 

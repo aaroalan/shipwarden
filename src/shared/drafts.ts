@@ -82,9 +82,12 @@ export interface DraftRequest {
     id: string;
     /** The path of the worktree. */
     worktree: string;
-    kind: DraftKind;
+    /** "pullRequestSummary" asks for one sentence about the pull request of the branch. The automations use it. */
+    kind: DraftKind | 'pullRequestSummary';
     /** For a commit message: true when the commit replaces the last commit. The draft then includes the changes of the last commit. */
     amend?: boolean;
+    /** For a summary: the title and the description of the pull request, when they are known. */
+    pullRequest?: { title?: string; body?: string };
 }
 
 export interface DraftResult {
@@ -180,6 +183,50 @@ export function pullRequestDraftPrompt(input: PullRequestDraftInput): string {
     parts.push(...instructionsPart(input.settings.pullRequestInstructions));
     parts.push(`Read the files in the worktree if the diff does not show enough. Do not include a title. ${OUTPUT_RULE}`);
     return parts.join('\n\n');
+}
+
+/** The data of a one-sentence summary of a pull request. The git data is missing when git cannot give a diff, for example after a merge. */
+export interface PullRequestSummaryInput {
+    title?: string;
+    body?: string;
+    git?: Omit<PullRequestDraftInput, 'settings' | 'template'>;
+}
+
+/** The longest description of a pull request that the summary prompt contains. */
+const MAX_SUMMARY_BODY = 10_000;
+
+/** Returns the prompt for a one-sentence summary of a pull request. */
+export function pullRequestSummaryPrompt(input: PullRequestSummaryInput): string {
+    const branch = input.git ? ` that merges the branch "${input.git.branch}" into ${input.git.base}` : '';
+    const parts = [
+        `Write one sentence that tells what a pull request${branch} changes and why. A team reads the sentence in a chat message.`,
+        [
+            'The rules:',
+            '- Write one sentence of at most 30 words, on one line.',
+            '- Tell the result for the users or the team. Do not list files or functions.',
+            '- Do not use Markdown, a link, or the number of the pull request.'
+        ].join('\n')
+    ];
+    if (input.title) parts.push(`The title of the pull request:\n\n${textBlock(input.title)}`);
+    if (input.body?.trim()) {
+        const body = input.body.length > MAX_SUMMARY_BODY ? `${input.body.slice(0, MAX_SUMMARY_BODY)}\n… (the description continues)` : input.body;
+        parts.push(`The description of the pull request:\n\n${textBlock(body.trimEnd(), 'markdown')}`);
+    }
+    if (input.git) {
+        if (input.git.commits.length) parts.push(`The commits of the branch, oldest first:\n\n${textBlock(input.git.commits.join('\n\n---\n\n'))}`);
+        parts.push(`The changed files:\n\n${textBlock(input.git.stat.trimEnd())}`, `The diff:\n\n${diffBlock(input.git.diff)}`);
+    }
+    parts.push(OUTPUT_RULE);
+    return parts.join('\n\n');
+}
+
+/** Returns the summary sentence of an answer: the first line with text, without a fence and without quotes around it. */
+export function cleanSummary(answer: string): string {
+    const line = cleanDraft(answer)
+        .split('\n')
+        .map(item => item.trim())
+        .find(Boolean);
+    return (line ?? '').replace(/^["“](.*)["”]$/, '$1').trim();
 }
 
 /** Removes a code fence around all of the answer. Some agents put one there in spite of the prompt. */

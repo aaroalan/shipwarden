@@ -71,6 +71,23 @@ describe('fetchPullRequestCandidates', () => {
         expect(calls.find(call => call.kind === 'paginate')?.path).toBe('/repos/acme/api/teams?per_page=100');
     });
 
+    it('loads the next pages of users', async () => {
+        const first = {
+            repository: {
+                assignableUsers: { nodes: [{ login: 'ann' }], pageInfo: { hasNextPage: true, endCursor: 'c1' } },
+                labels: { nodes: [] }
+            }
+        };
+        const second = { repository: { assignableUsers: { nodes: [{ login: 'bob', name: 'Bob' }], pageInfo: { hasNextPage: false, endCursor: 'c2' } } } };
+        const { client, calls } = fakeClient(call => {
+            if (call.kind === 'paginate') return [];
+            return queryHas(call, '$after') ? second : first;
+        });
+        const result = await fetchPullRequestCandidates(client, repo);
+        expect(result.users).toEqual([{ login: 'ann' }, { login: 'bob', name: 'Bob' }]);
+        expect(calls.filter(call => queryHas(call, '$after')).map(call => call.body)).toEqual([{ owner: 'acme', name: 'api', after: 'c1' }]);
+    });
+
     it('gives no teams when GitHub refuses the list of teams', async () => {
         const { client } = fakeClient(call => (call.kind === 'paginate' ? Promise.reject(new GitHubError('Not Found', 404)) : graphql));
         await expect(fetchPullRequestCandidates(client, repo)).resolves.toMatchObject({ teams: [] });

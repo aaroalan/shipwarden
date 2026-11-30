@@ -7140,6 +7140,14 @@ button:focus-visible,
     white-space: nowrap;
 }
 
+/* The muted text after the label of an item, for example the description of a variable. */
+.combobox-detail {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: normal;
+}
+
 .combobox-empty {
     padding: 10px;
     color: var(--muted);
@@ -18359,6 +18367,39 @@ button.pr-summary-cell:hover {
 
 .automation-condition-var {
     width: 180px;
+}
+
+/*
+ * One condition on one line: the variable, the operator, the value, and the remove button. The variable and the value
+ * share the free width, so the line fits in a narrow "If" action.
+ */
+.automation-condition-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    width: 100%;
+}
+
+.automation-editor .automation-condition-line > .combobox,
+.automation-editor .automation-condition-line > .automation-condition-value {
+    width: auto;
+    max-width: none;
+}
+
+.automation-condition-line .combobox-button {
+    flex: 1;
+    min-width: 0;
+}
+
+/* The remove button stays in the last column, also when the operator needs no value. */
+.automation-condition-line > :last-child {
+    grid-column: 4;
+}
+
+/* The word between two conditions of a group: "and" or "or". */
+.automation-condition-join {
+    margin: -4px 0;
+    color: var(--muted);
+    font-size: 12px;
 }
 
 .automation-condition-value {

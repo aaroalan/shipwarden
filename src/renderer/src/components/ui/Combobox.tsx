@@ -8,12 +8,43 @@ import { inputClass } from './Input';
 export interface ComboboxItem {
     value: string;
     label: string;
+    /** A muted text after the label, for example a description. The search also looks in it. */
+    detail?: string;
 }
 
 export interface ComboboxGroup {
     /** The group heading. An empty label shows the items without a heading. */
     label: string;
     items: ComboboxItem[];
+}
+
+/**
+ * Returns the items that match the search. Each word must be in the item label or the detail, or at the start of the
+ * group label. "/" separates the words, so "acme/api" also matches. With `customValue`, a "Use …" item comes first
+ * when the search text is a valid value that is not in the list.
+ */
+export function filterGroups(groups: ComboboxGroup[], query: string, customValue?: (query: string) => string | undefined): ComboboxGroup[] {
+    const words = query
+        .trim()
+        .toLowerCase()
+        .split(/[\s/]+/)
+        .filter(Boolean);
+    const matches = words.length
+        ? groups
+              .map(group => ({
+                  ...group,
+                  items: group.items.filter(item => {
+                      const label = item.label.toLowerCase();
+                      const detail = item.detail?.toLowerCase() ?? '';
+                      const groupLabel = group.label.toLowerCase();
+                      return words.every(word => label.includes(word) || detail.includes(word) || groupLabel.startsWith(word));
+                  })
+              }))
+              .filter(group => group.items.length > 0)
+        : groups;
+    const custom = query.trim() ? customValue?.(query.trim()) : undefined;
+    if (custom === undefined || groups.some(group => group.items.some(item => item.value === custom))) return matches;
+    return [{ label: '', items: [{ value: custom, label: `Use "${custom}"` }] }, ...matches];
 }
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -55,6 +86,11 @@ interface Props {
     onClose?(): void;
     /** A change of this number opens the popover. Use it to ask for a choice from another control. 0 does nothing. */
     openRequest?: number;
+    /**
+     * Lets the user choose a value that is not in the list. It gets the search text and returns the value, or undefined
+     * when the text is not a valid value. The list then shows a "Use …" item first.
+     */
+    customValue?(query: string): string | undefined;
 }
 
 /** A select with a search field, for long lists in groups. With `values`, it is a multi-select. */
@@ -72,7 +108,8 @@ export function Combobox({
     'aria-label': ariaLabel,
     onOpen,
     onClose,
-    openRequest = 0
+    openRequest = 0,
+    customValue
 }: Props) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
@@ -101,30 +138,7 @@ export function Combobox({
         return undefined;
     }, [groups, value]);
 
-    /**
-     * The items that match the search. Each word must be in the item label, or at the start of the group label.
-     * "/" separates the words, so "acme/api" also matches.
-     */
-    const shown = useMemo(() => {
-        const words = query
-            .trim()
-            .toLowerCase()
-            .split(/[\s/]+/)
-            .filter(Boolean);
-        if (!words.length) {
-            return groups;
-        }
-        return groups
-            .map(group => ({
-                ...group,
-                items: group.items.filter(item => {
-                    const label = item.label.toLowerCase();
-                    const groupLabel = group.label.toLowerCase();
-                    return words.every(word => label.includes(word) || groupLabel.startsWith(word));
-                })
-            }))
-            .filter(group => group.items.length > 0);
-    }, [groups, query]);
+    const shown = useMemo(() => filterGroups(groups, query, customValue), [groups, query, customValue]);
     const flat = useMemo(() => shown.flatMap(group => group.items), [shown]);
 
     // Keep the active item visible when the keys move it.
@@ -241,7 +255,8 @@ export function Combobox({
                     <div className="combobox-list" role="listbox" aria-multiselectable={multiple || undefined} id={`${id}-list`} ref={list}>
                         {flat.length === 0 && <div className="combobox-empty">No matches</div>}
                         {shown.map(group => (
-                            <div key={group.label} role="group" aria-label={group.label || undefined}>
+                            // The "Use …" group and a group of the caller can both have an empty label. Their first values differ.
+                            <div key={`${group.label}:${group.items[0]?.value ?? ''}`} role="group" aria-label={group.label || undefined}>
                                 {group.label && <div className="combobox-heading">{group.label}</div>}
                                 {group.items.map(item => {
                                     index += 1;
@@ -257,7 +272,10 @@ export function Combobox({
                                             onMouseDown={event => event.preventDefault()}
                                             onClick={() => choose(item)}
                                         >
-                                            <span className="combobox-label">{item.label}</span>
+                                            <span className="combobox-label">
+                                                {item.label}
+                                                {item.detail && <span className="combobox-detail">{item.detail}</span>}
+                                            </span>
                                             {isSelected(item) && <Check size={13} strokeWidth={2} />}
                                         </div>
                                     );
