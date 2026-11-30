@@ -626,9 +626,9 @@ export class AutomationEngine {
      * Starts a manual run of an automation for an event that `manual*Event` made. The run ignores the trigger, the
      * status "off", the approval, the pause and the limits. A dry-run automation records a dry run only.
      * `place` is the worktree of the event. The engine does not know the worktrees of other projects while no
-     * automation is on.
+     * automation is on. With `dryRun`, the run is a dry run for each status, for example a test from the editor.
      */
-    async runNow(automationId: string, event: AutomationEvent, place?: EnginePlace): Promise<void> {
+    async runNow(automationId: string, event: AutomationEvent, place?: EnginePlace, options: { dryRun?: boolean } = {}): Promise<void> {
         const context = this.ready;
         if (!context) throw new Error('The automations did not load yet. Try again in a few seconds.');
         const automation = context.automations.find(item => item.id === automationId);
@@ -639,7 +639,7 @@ export class AutomationEngine {
         }
         if (place) this.manualPlaces.set(place.worktree.path, place);
         const now = Date.now();
-        const dryRun = automation.status === 'dry-run';
+        const dryRun = options.dryRun || automation.status === 'dry-run';
         const claimed = await this.claim({
             id: newRunId(now),
             automationId: automation.id,
