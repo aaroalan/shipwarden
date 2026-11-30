@@ -114,21 +114,27 @@ export async function fetchMergedBranches(client: GitHubClient, repo: RepoRef, h
     return mapMergedBranches({ repository: { pullRequests: { nodes: searchNodes(data) } } }, headOwner);
 }
 
+/** The most pages of users that the candidate list loads. Each page has 100 users. */
+const MAX_USER_PAGES = 10;
+
+type UserNode = { login: string; avatarUrl?: string; name?: string | null };
+type UserPage = { nodes: UserNode[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } };
+
 /**
  * Returns the users that the user can assign or ask for a review, the teams that can review, and the labels of the repository.
+ * GitHub gives 100 users on each page. The function loads the next pages, to a maximum of `MAX_USER_PAGES` pages.
  * The teams are the teams with access to the repository. A repository of a user has no teams. When GitHub refuses the
  * list of teams, the list is empty.
  */
 export async function fetchPullRequestCandidates(client: GitHubClient, repo: RepoRef): Promise<PullRequestCandidates> {
     const query = `query($owner: String!, $name: String!) {
           repository(owner: $owner, name: $name) {
-            assignableUsers(first: 100) { nodes { login avatarUrl name } }
+            assignableUsers(first: 100) { nodes { login avatarUrl name } pageInfo { hasNextPage endCursor } }
             labels(first: 100, orderBy: { field: NAME, direction: ASC }) { nodes { name color description } }
           }
         }`;
-    type Node = { login: string; avatarUrl?: string; name?: string | null };
     const [data, teams] = await Promise.all([
-        client.graphql<{ repository: { assignableUsers: { nodes: Node[] }; labels: { nodes: GitHubLabel[] } } }>(query, {
+        client.graphql<{ repository: { assignableUsers: UserPage; labels: { nodes: GitHubLabel[] } } }>(query, {
             owner: repo.owner,
             name: repo.name
         }),
@@ -137,8 +143,22 @@ export async function fetchPullRequestCandidates(client: GitHubClient, repo: Rep
             .then(list => list.map(({ slug, name }): GitHubTeam => ({ slug, name })))
             .catch((): GitHubTeam[] => [])
     ]);
+    const nodes = [...data.repository.assignableUsers.nodes];
+    let page = data.repository.assignableUsers.pageInfo;
+    for (let count = 1; count < MAX_USER_PAGES && page?.hasNextPage && page.endCursor; count++) {
+        const next = await client.graphql<{ repository: { assignableUsers: UserPage } }>(
+            `query($owner: String!, $name: String!, $after: String!) {
+                repository(owner: $owner, name: $name) {
+                    assignableUsers(first: 100, after: $after) { nodes { login avatarUrl name } pageInfo { hasNextPage endCursor } }
+                }
+            }`,
+            { owner: repo.owner, name: repo.name, after: page.endCursor }
+        );
+        nodes.push(...next.repository.assignableUsers.nodes);
+        page = next.repository.assignableUsers.pageInfo;
+    }
     // GitHub sends null or "" when the user has no name.
-    const users = data.repository.assignableUsers.nodes.map(({ name, ...user }): GitHubUser => (name ? { ...user, name } : user));
+    const users = nodes.map(({ name, ...user }): GitHubUser => (name ? { ...user, name } : user));
     return { users, labels: data.repository.labels.nodes, teams };
 }
 
