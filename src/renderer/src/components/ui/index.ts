@@ -6,6 +6,8 @@ export { Button, IconButton, buttonClass, iconButtonClass } from './Button';
 export type { ButtonProps, ButtonVariant, ControlSize, IconButtonProps, IconButtonVariant } from './Button';
 export { ButtonGroup, SplitButton } from './ButtonGroup';
 export type { ButtonGroupTone, SplitMenuItem } from './ButtonGroup';
+export { SplitSelectButton } from './SplitSelectButton';
+export type { SplitSelectOption } from './SplitSelectButton';
 export { Card, CardBody, CardFooter, CardHeader } from './Card';
 export { Chip, labelIndex, LABEL_COLORS } from './Chip';
 export type { ChipTone } from './Chip';

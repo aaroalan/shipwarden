@@ -23,13 +23,15 @@ import { confirmDialog } from './ConfirmDialog';
 import { errorText } from '../util';
 import { itemKeys, moveListFocus } from '../keyboard/list-nav';
 import { pluralize } from '@shared/format';
-import { Button, Checkbox, Count, IconButton, RefreshButton, SkeletonRows, TextArea } from './ui';
+import { Button, Checkbox, Count, IconButton, RefreshButton, SkeletonRows, SplitButton, SplitSelectButton, TextArea, type SplitSelectOption } from './ui';
 import { DraftButton } from './DraftButton';
 import { useTextDraft } from '../app/text-drafts';
 import { OverlapNote } from './OverlapChip';
 import { useWorktreeOverlap } from '../git/overlap-query';
 import { afterRebase, confirmForcePush, conflictPromptFor } from '../git/rebase-actions';
 import { branchPushed } from '../github/pull-request-mutations';
+import { useStoredFlag } from '../app/use-stored-flag';
+import { COMMIT_PUSH_KEY, commitButtonLabel, commitPush, effectiveCommitMode, type CommitMode } from '../git/commit-push';
 
 interface Props {
     worktree: string;
@@ -151,6 +153,11 @@ export function ChangesPanel({
     const [actionError, setActionError] = useState<string>();
     const [notice, setNotice] = useState<string>();
     const [closed, setClosed] = useState(new Set<string>());
+    // "Commit and push" is the default. The choice between "push" and "commit" stays across starts. "Force push" stays
+    // only while the panel is open, so a later commit does not replace the remote branch by accident.
+    const [pushAfterCommit, togglePushAfterCommit] = useStoredFlag(COMMIT_PUSH_KEY, true);
+    const [forceAfterCommit, setForceAfterCommit] = useState(false);
+    const selectedMode: CommitMode = forceAfterCommit ? 'force' : pushAfterCommit ? 'push' : 'commit';
 
     /** Runs a git action, then reads the changes again. `label` shows on the busy button. */
     const act = async (label: string, action: () => Promise<void>) => {
@@ -169,10 +176,35 @@ export function ChangesPanel({
     const unstage = (paths: string[]) => act('unstage', () => api.unstage(worktree, paths));
     const commit = () =>
         act('commit', async () => {
+            // Read the push before the commit. The commit changes the "ahead" count.
+            const plan = changes ? commitPush(changes, amend) : undefined;
+            const mode = plan ? effectiveCommitMode(selectedMode, plan) : 'commit';
             const result = await api.commit(worktree, message, amend);
             setMessage('');
             setAmend(false);
-            setNotice(`Committed ${result.hash}: ${result.summary}`);
+            const committed = `Committed ${result.hash}: ${result.summary}`;
+            let text = committed;
+            if (plan && mode !== 'commit') {
+                gitChanged();
+                try {
+                    if (mode === 'force') {
+                        await api.pushWithLease(worktree);
+                        void branchPushed(worktree);
+                        text = `${committed}. Pushed the branch with --force-with-lease.`;
+                    } else if (plan.force && changes?.upstream) {
+                        text = (await confirmForcePush(worktree, changes.upstream))
+                            ? `${committed}. Pushed the branch.`
+                            : `${committed}. The branch is not pushed.`;
+                    } else {
+                        await api.push(worktree);
+                        void branchPushed(worktree);
+                        text = `${committed}. Pushed the branch.`;
+                    }
+                } catch (err) {
+                    throw new Error(`${committed}. The push failed: ${errorText(err)}`);
+                }
+            }
+            setNotice(text);
             setTimeout(() => setNotice(undefined), 6000);
         });
     const discard = async (files: FileChange[]) => {
@@ -266,6 +298,27 @@ export function ChangesPanel({
     const upstream = changes.upstream;
     const diverged = hasDiverged(changes) && !rebase;
     const canPush = !!changes.branch && !changes.unborn && (changes.ahead > 0 || !changes.upstream || !!changes.upstreamGone) && !rebase && !diverged;
+    const canForcePush = !!changes.branch && !changes.unborn && !!upstream && !changes.upstreamGone && !rebase;
+    const pushPlan = commitPush(changes, amend);
+    const commitMode = effectiveCommitMode(selectedMode, pushPlan);
+    const commitBlocked = selectedMode === 'push' ? pushPlan.reason : selectedMode === 'force' ? pushPlan.forceReason : undefined;
+    const commitOptions: SplitSelectOption<CommitMode>[] = [
+        {
+            value: 'push',
+            label: 'Commit and push',
+            detail: `Commit the staged changes. Then push the branch to ${changes.upstream && !changes.upstreamGone ? changes.upstream : 'origin'}.`,
+            disabled: !pushPlan.allowed,
+            title: pushPlan.reason
+        },
+        {
+            value: 'force',
+            label: 'Commit and force push',
+            detail: `Commit the staged changes. Then replace ${changes.upstream ?? 'the upstream branch'} with --force-with-lease.`,
+            disabled: !pushPlan.forceAllowed,
+            title: pushPlan.forceReason
+        },
+        { value: 'commit', label: 'Commit only', detail: 'Commit the staged changes. The branch does not get a push.' }
+    ];
     const spinner = (label: string, icon: ReactNode) => (busy === label ? <LoaderCircle size={13} className="spin" /> : icon);
 
     const row = (change: FileChange, side: ChangeSide | 'conflict') => {
@@ -353,15 +406,32 @@ export function ChangesPanel({
                         Pull
                     </Button>
                 )}
-                {canPush && (
-                    <Button
-                        disabled={!!busy}
-                        title={changes.upstream ? `Push to ${changes.upstream}` : 'Push, and track origin'}
-                        icon={busy === 'push' ? <LoaderCircle size={13} className="spin" /> : <Upload size={13} strokeWidth={1.8} />}
+                {(canPush || diverged) && (
+                    <SplitButton
+                        label="Push"
+                        disabled={!!busy || !canPush}
+                        title={
+                            canPush
+                                ? changes.upstream
+                                    ? `Push to ${changes.upstream}`
+                                    : 'Push, and track origin'
+                                : `The branch and ${upstream} have different commits. Use "Force push" in the menu.`
+                        }
+                        icon={busy === 'push' || busy === 'forcePush' ? <LoaderCircle size={13} className="spin" /> : <Upload size={13} strokeWidth={1.8} />}
                         onClick={() => void push()}
-                    >
-                        Push
-                    </Button>
+                        menuTitle="More push actions"
+                        items={[
+                            {
+                                label: 'Force push',
+                                icon: <Upload size={13} strokeWidth={1.8} />,
+                                title: canForcePush
+                                    ? `Replace ${upstream} with the commits of the branch. Git uses --force-with-lease. ShipWarden asks first.`
+                                    : 'The branch has no upstream branch to replace. Use Push.',
+                                disabled: !!busy || !canForcePush,
+                                onSelect: () => upstream && void forcePush(upstream)
+                            }
+                        ]}
+                    />
                 )}
                 {!clean && (
                     <Button
@@ -471,7 +541,9 @@ export function ChangesPanel({
                     <TextArea
                         className="changes-message"
                         value={message}
-                        placeholder={amend ? 'The message of the amended commit' : 'Commit message (⌘↩ to commit)'}
+                        placeholder={
+                            amend ? 'The message of the amended commit' : `Commit message (⌘↩ to ${commitButtonLabel(commitMode, false, 0).toLowerCase()})`
+                        }
                         spellCheck
                         onChange={event => setMessage(event.target.value)}
                         onKeyDown={event => {
@@ -499,15 +571,38 @@ export function ChangesPanel({
                             disabled={(staged.length === 0 && !amend) || !!busy}
                             onError={setActionError}
                         />
-                        <Button
-                            variant="primary"
+                        <SplitSelectButton
+                            tone="primary"
+                            menuSide="down"
+                            menuTitle="Select what the commit button does"
+                            options={commitOptions}
+                            value={selectedMode}
+                            label={commitButtonLabel(commitMode, amend, staged.length)}
                             disabled={!canCommit}
-                            onClick={() => void commit()}
-                            title={staged.length === 0 && !amend ? 'Stage changes first' : message.trim() ? undefined : 'Type a commit message'}
-                            icon={busy === 'commit' ? <LoaderCircle size={13} className="spin" /> : <Check size={13} strokeWidth={2} />}
-                        >
-                            {amend ? 'Amend commit' : staged.length ? `Commit ${staged.length} ${staged.length === 1 ? 'file' : 'files'}` : 'Commit'}
-                        </Button>
+                            title={
+                                staged.length === 0 && !amend
+                                    ? 'Stage changes first'
+                                    : !message.trim()
+                                      ? 'Type a commit message'
+                                      : commitBlocked
+                                        ? `${commitBlocked} The button only commits.`
+                                        : undefined
+                            }
+                            icon={
+                                busy === 'commit' ? (
+                                    <LoaderCircle size={13} className="spin" />
+                                ) : commitMode !== 'commit' ? (
+                                    <Upload size={13} strokeWidth={1.8} />
+                                ) : (
+                                    <Check size={13} strokeWidth={2} />
+                                )
+                            }
+                            onSelect={mode => {
+                                setForceAfterCommit(mode === 'force');
+                                if (mode !== 'force' && (mode === 'push') !== pushAfterCommit) togglePushAfterCommit();
+                            }}
+                            onRun={() => void commit()}
+                        />
                     </div>
                 </div>
             )}
