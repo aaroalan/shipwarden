@@ -214,6 +214,7 @@ const api: ShipWardenApi = {
         rename: (id, title) => ipcRenderer.invoke(IpcChannels.plansRename, id, title),
         explore: request => ipcRenderer.invoke(IpcChannels.plansExplore, request),
         cancelExplore: id => ipcRenderer.invoke(IpcChannels.plansCancelExplore, id),
+        exportPdf: (html, fileName) => ipcRenderer.invoke(IpcChannels.plansExportPdf, html, fileName),
         onChanged: listener => subscribe<[Plan]>(IpcChannels.plansChanged, listener)
     },
     prGroups: {
