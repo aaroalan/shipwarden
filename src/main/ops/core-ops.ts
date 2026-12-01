@@ -1,0 +1,251 @@
+import { basename } from 'path';
+import { manualTarget } from '@shared/automations';
+import type { CliPageResult, CliResult } from '@shared/cli';
+import { waitForAgent, waitTimeoutMs } from '../cli/agent-wait';
+import { CliError } from '../cli/cli-server';
+import type { McpWorktree } from '../mcp/tools';
+import { findRepo, worktreeAt, type OpCall, type OpHandler } from './ops-runner';
+
+/** The longest prompt text in an approval summary. */
+const MAX_PROMPT_SUMMARY = 120;
+
+/** One line for a worktree: the name, the branch, the agents, and the pull request. */
+export function worktreeLine(worktree: McpWorktree, current?: string): string {
+    const parts = [`${worktree.path === current ? '*' : ' '} ${worktree.name}`];
+    if (worktree.branch && worktree.branch !== worktree.name) parts.push(`(${worktree.branch})`);
+    if (worktree.isMain) parts.push('[main]');
+    const states = worktree.agents.map(agent => `${agent.title}: ${agent.state ?? 'running'}`);
+    if (states.length) parts.push(`agents: ${states.join(', ')}`);
+    if (worktree.pullRequest) parts.push(`PR #${worktree.pullRequest.number}${worktree.pullRequest.checks ? ` (${worktree.pullRequest.checks})` : ''}`);
+    return `${parts.join('  ')}\n    ${worktree.path}`;
+}
+
+/**
+ * With "wait", waits until the agent that got the prompt finishes its turn. The agent can stay idle for a few seconds
+ * after the prompt, so the wait counts only the state changes after `sentAt`.
+ */
+async function waitIfAsked(call: OpCall, result: CliPageResult, sentAt: number): Promise<CliResult> {
+    if (call.flag('wait') !== true || !result.sessionId) return { ...result };
+    const waited = await waitForAgent({
+        sessions: () => call.service.sessions(),
+        worktree: result.worktreePath ?? '',
+        sessionId: result.sessionId,
+        after: sentAt,
+        timeoutMs: waitTimeoutMs(call.number('timeout')),
+        signal: call.signal,
+        now: () => call.now()
+    });
+    return {
+        ...result,
+        message: `${result.message} ${waited.title} is ${waited.state}.${waited.message ? ` ${waited.message}` : ''}`,
+        state: waited.state,
+        ...(waited.message ? { agentMessage: waited.message } : {})
+    };
+}
+
+function promptSummary(prompt: string): string {
+    return prompt.length > MAX_PROMPT_SUMMARY ? `${prompt.slice(0, MAX_PROMPT_SUMMARY - 1)}…` : prompt;
+}
+
+export const CORE_OPS: Record<string, OpHandler> = {
+    async status(call) {
+        const { service } = call;
+        const worktrees = await call.worktrees();
+        const current = await call.here();
+        const agents = worktrees.flatMap(worktree => worktree.agents);
+        const count = (state: string) => agents.filter(agent => agent.state === state).length;
+        const lines = [
+            `ShipWarden ${service.version} is running (PID ${service.pid}).`,
+            current ? `Worktree: ${current.name} (${current.path})` : 'The working folder is not in a worktree of ShipWarden.',
+            `${worktrees.length} worktrees, ${agents.length} agents: ${count('working')} working, ${count('waiting')} waiting.`
+        ];
+        return {
+            message: lines.join('\n'),
+            version: service.version,
+            pid: service.pid,
+            mcpServer: await service.mcpServer(),
+            worktree: current?.path ?? null,
+            worktrees
+        };
+    },
+
+    async 'project.list'(call) {
+        const projects = (await call.service.projects()).map(project => ({ id: project.id, name: project.name, repos: project.repos }));
+        const message = projects.length
+            ? projects.map(project => [`${project.name}  (${project.id})`, ...project.repos.map(repo => `    ${repo}`)].join('\n')).join('\n')
+            : 'No projects. Add a repository in ShipWarden.';
+        return { message, projects };
+    },
+
+    async 'worktree.list'(call) {
+        const all = await call.worktrees();
+        const current = await call.here();
+        const worktrees = call.flag('all') === true || !current ? all : all.filter(item => item.repo === current.repo);
+        const message = worktrees.length
+            ? worktrees.map(item => worktreeLine(item, current?.path)).join('\n')
+            : 'No worktrees. Add a repository in ShipWarden.';
+        return { message, current: current?.path ?? null, worktrees };
+    },
+
+    async 'worktree.create'(call) {
+        const branch = call.text('branch')?.trim() ?? '';
+        const list = await call.worktrees();
+        const wantedRepo = call.text('repo');
+        const repo = wantedRepo ? findRepo(await call.repos(), wantedRepo) : (await call.here())?.repo;
+        if (!repo) {
+            throw new CliError(
+                wantedRepo ? 'notFound' : 'badRequest',
+                wantedRepo
+                    ? `No project of ShipWarden has the repository "${wantedRepo}".`
+                    : 'The current folder is not in a worktree of ShipWarden. Give the repository.'
+            );
+        }
+        if (list.some(item => item.repo === repo && item.branch === branch)) throw new CliError('badRequest', `The branch "${branch}" has a worktree already.`);
+        await call.approve(`Create the worktree "${branch}" in ${basename(repo)}`, repo);
+        const sentAt = call.now();
+        const result = await call.page({
+            action: 'worktree.create',
+            repoPath: repo,
+            branch,
+            baseRef: call.text('base'),
+            agentId: call.text('agent'),
+            prompt: call.text('prompt')
+        });
+        return waitIfAsked(call, result, sentAt);
+    },
+
+    async 'worktree.remove'(call) {
+        const target = await call.target();
+        if (target.isMain) throw new CliError('badRequest', 'ShipWarden does not remove the main worktree of a repository.');
+        if (target.agents.some(agent => agent.state === 'working')) {
+            throw new CliError('badRequest', `An agent is working in "${target.name}". ShipWarden did not remove it.`);
+        }
+        const deleteBranch = call.flag('deleteBranch') === true;
+        await call.approve(`Remove the worktree "${target.name}"${deleteBranch ? ' and its branch' : ''}`, target.path);
+        return { ...(await call.page({ action: 'worktree.remove', repoPath: target.repo, worktreePath: target.path, deleteBranch })) };
+    },
+
+    async 'agent.list'(call) {
+        const all = call.flag('all') === true;
+        const target = all ? undefined : await call.target();
+        const sessions = (await call.service.sessions()).filter(
+            session => session.isAgent && !session.exited && (!target || session.worktreePath === target.path)
+        );
+        const agents = sessions.map(session => ({
+            session: session.id,
+            title: session.title,
+            worktree: session.worktreePath ?? session.cwd,
+            state: session.agentState ?? 'unknown',
+            ...(session.agentMessage ? { message: session.agentMessage } : {}),
+            ...(session.agentPrompt ? { prompt: session.agentPrompt } : {})
+        }));
+        const message = agents.length
+            ? agents
+                  .map(
+                      agent =>
+                          `${agent.session}  ${agent.title}  [${agent.state}]${all ? `  ${agent.worktree}` : ''}${agent.message ? `\n    ${agent.message}` : ''}`
+                  )
+                  .join('\n')
+            : target
+              ? `No agents run in "${target.name}".`
+              : 'No agents run.';
+        return { message, agents };
+    },
+
+    async 'agent.start'(call) {
+        const target = await call.target();
+        const agentId = call.text('agent');
+        await call.approve(`Start ${agentId ? `the agent "${agentId}"` : 'an agent'} in "${target.name}"`, target.path);
+        const sentAt = call.now();
+        const result = await call.page({ action: 'agent.start', repoPath: target.repo, worktreePath: target.path, agentId, prompt: call.text('prompt') });
+        return waitIfAsked(call, result, sentAt);
+    },
+
+    async 'agent.send'(call) {
+        const prompt = call.text('prompt')?.trim() ?? '';
+        if (!prompt) throw new CliError('badRequest', 'The prompt is empty.');
+        const sessionId = call.text('session');
+        let target: McpWorktree;
+        if (sessionId && !call.text('worktree')) {
+            const session = (await call.service.sessions()).find(item => item.id === sessionId && !item.exited);
+            if (!session) throw new CliError('notFound', `No agent session has the ID "${sessionId}". Use agent.list to get the sessions.`);
+            const list = await call.worktrees();
+            const found = worktreeAt(list, session.worktreePath ?? session.cwd);
+            if (!found) throw new CliError('notFound', 'The agent session is not in a worktree of ShipWarden.');
+            target = found;
+        } else {
+            target = await call.target();
+        }
+        await call.approve(`Send to the agent in "${target.name}": ${promptSummary(prompt)}`, target.path);
+        const sentAt = call.now();
+        const result = await call.page({ action: 'agent.send', repoPath: target.repo, worktreePath: target.path, prompt, ...(sessionId ? { sessionId } : {}) });
+        return waitIfAsked(call, result, sentAt);
+    },
+
+    async 'agent.wait'(call) {
+        const target = await call.target();
+        const result = await waitForAgent({
+            sessions: () => call.service.sessions(),
+            worktree: target.path,
+            timeoutMs: waitTimeoutMs(call.number('timeout')),
+            signal: call.signal,
+            now: () => call.now()
+        });
+        return { message: `${result.title} is ${result.state}.${result.message ? ` ${result.message}` : ''}`, ...result };
+    },
+
+    async 'agent.stop'(call) {
+        const sessionId = call.text('session');
+        const live = (await call.service.sessions()).filter(session => session.isAgent && !session.exited);
+        let stop = live;
+        let where: string;
+        if (sessionId) {
+            stop = live.filter(session => session.id === sessionId);
+            if (stop.length === 0) throw new CliError('notFound', `No running agent has the session ID "${sessionId}". Use agent.list to get the sessions.`);
+            where = stop[0].title;
+        } else {
+            const target = await call.target();
+            stop = live.filter(session => session.worktreePath === target.path);
+            if (stop.length === 0) throw new CliError('notFound', `No agents run in "${target.name}".`);
+            where = `${stop.length === 1 ? stop[0].title : `${stop.length} agents`} in "${target.name}"`;
+        }
+        if (call.context.sessionId && stop.some(session => session.id === call.context.sessionId)) {
+            throw new CliError('badRequest', 'An agent cannot stop its own session.');
+        }
+        await call.approve(`Stop ${where}`);
+        const result = await call.page({ action: 'agent.stop', sessionIds: stop.map(session => session.id) });
+        return { ...result, stopped: stop.map(session => session.id) };
+    },
+
+    async 'automation.list'(call) {
+        const automations = (await call.service.automations.list()).automations.map(automation => ({
+            id: automation.id,
+            name: automation.name,
+            status: automation.status,
+            trigger: automation.trigger.type
+        }));
+        const lines = automations.map(item => `${item.id}  ${item.name}  [${item.status}, ${item.trigger}]`);
+        return { message: lines.length ? lines.join('\n') : 'No automations. Make one in the Automations view or with automation.save.', automations };
+    },
+
+    async 'automation.run'(call) {
+        const id = call.text('automation') ?? '';
+        const automation = (await call.service.automations.list()).automations.find(item => item.id === id || item.name === id);
+        if (!automation) throw new CliError('notFound', `No automation has the ID or name "${id}". Use automation.list to get the IDs.`);
+        let worktree: McpWorktree | undefined;
+        switch (manualTarget(automation.trigger)) {
+            case 'task':
+                throw new CliError('badRequest', `"${automation.name}" runs on a task. Run it from the Tasks view of ShipWarden.`);
+            case 'worktree':
+                worktree = await call.target();
+                break;
+            case 'none':
+                // A schedule runs on the repository of the automation, not on a worktree.
+                break;
+        }
+        const key = worktree?.path ?? automation.binding.repos?.[0];
+        await call.approve(`Run the automation "${automation.name}"${worktree ? ` on "${worktree.name}"` : ''}`, key);
+        const result = await call.page({ action: 'automation.run', automationId: automation.id, repoPath: worktree?.repo, worktreePath: worktree?.path });
+        return { ...result, automation: automation.id };
+    }
+};

@@ -1,0 +1,184 @@
+import { basename } from 'path';
+import type { CheckRun, MergeMethod, PullRequest, PullRequestFilter, RepoRef, RepoTarget, ReviewEvent } from '@shared/github';
+import { CliError } from '../cli/cli-server';
+import { appliedChange, changeText, clip, pullRequestChanges, pullRequestSummary, threadOf, type McpWorktree } from '../mcp/tools';
+import { findRepo, type OpCall, type OpHandler } from './ops-runner';
+
+/** The conclusions of a failed check. */
+const FAILED_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'error']);
+
+const REVIEW_EVENTS: Record<string, ReviewEvent> = { approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES', comment: 'COMMENT' };
+
+/** The repository of a pull request: a local folder, or a repository on the code host. */
+interface PrPlace {
+    target: RepoTarget;
+    /** The text of the repository for a person. */
+    label: string;
+    /** The worktree when the place comes from a worktree. Its branch can give the number of the pull request. */
+    worktree?: McpWorktree;
+}
+
+async function placeOf(call: OpCall): Promise<PrPlace> {
+    const wanted = call.text('repo');
+    if (wanted) {
+        const local = findRepo(await call.repos(), wanted);
+        if (local) return { target: local, label: basename(local) };
+        const match = /^([\w.-]+)\/([\w.-]+)$/.exec(wanted.trim());
+        if (match) return { target: { owner: match[1], name: match[2] }, label: wanted.trim() };
+        throw new CliError('notFound', `"${wanted}" is not a repository of a ShipWarden project, and it is not "owner/name".`);
+    }
+    const worktree = await call.target();
+    return { target: worktree.path, label: worktree.name, worktree };
+}
+
+async function numberOf(call: OpCall, place: PrPlace): Promise<number> {
+    const given = call.number('number');
+    if (given !== undefined) {
+        if (!Number.isInteger(given) || given <= 0) throw new CliError('badRequest', 'The number of the pull request must be a whole number.');
+        return given;
+    }
+    if (place.worktree) {
+        const number = (await call.service.pullRequests.branchStatus(place.worktree.path))?.pullRequest?.number;
+        if (number) return number;
+        throw new CliError('notFound', `The branch of "${place.worktree.name}" has no pull request. Give the number of a pull request.`);
+    }
+    throw new CliError('badRequest', 'Give the number of the pull request.');
+}
+
+/** Loads the pull request of the input. */
+async function pullRequestOf(call: OpCall): Promise<{ place: PrPlace; pr: PullRequest }> {
+    const place = await placeOf(call);
+    const number = await numberOf(call, place);
+    return { place, pr: await call.service.pullRequests.get(place.target, number) };
+}
+
+/** The repository on the code host, for the Review view and the Dashboard. Undefined when it is not known. */
+async function repoRefOf(call: OpCall, place: PrPlace): Promise<RepoRef | undefined> {
+    if (typeof place.target !== 'string') return place.target;
+    return (await call.service.pullRequests.repoOf(place.target).catch(() => null)) ?? undefined;
+}
+
+function openPullRequest(pr: PullRequest): void {
+    if (pr.state !== 'OPEN') throw new CliError('badRequest', `Pull request #${pr.number} is ${pr.state.toLowerCase()}.`);
+}
+
+export const PR_OPS: Record<string, OpHandler> = {
+    async 'pr.list'(call) {
+        const place = await placeOf(call);
+        const repo = await repoRefOf(call, place);
+        if (!repo) throw new CliError('notFound', `ShipWarden does not know the code host of "${place.label}".`);
+        const filter = (call.text('filter') ?? 'open') as PullRequestFilter;
+        const list = await call.service.pullRequests.list(repo, filter, call.text('query'));
+        const message = list.length
+            ? list
+                  .map(
+                      pr =>
+                          `#${pr.number}  ${pr.title}  [${pr.isDraft ? 'draft' : pr.state.toLowerCase()}${pr.checks ? `, ${pr.checks.toLowerCase()}` : ''}${pr.reviewDecision ? `, ${pr.reviewDecision.toLowerCase()}` : ''}]  ${pr.author ?? ''}`
+                  )
+                  .join('\n')
+            : `No ${filter} pull requests in ${place.label}.`;
+        return { message, repository: `${repo.owner}/${repo.name}`, pullRequests: list };
+    },
+
+    async 'pr.get'(call) {
+        const { pr } = await pullRequestOf(call);
+        const summary = pullRequestSummary(pr, false);
+        const lines = [
+            `#${pr.number}  ${pr.title}`,
+            `${pr.isDraft ? 'Draft, ' : ''}${pr.state.toLowerCase()}, ${pr.headRefName} → ${pr.baseRefName}`,
+            `Review: ${pr.reviewDecision ?? 'none'}. Merge state: ${pr.mergeStateStatus ?? 'unknown'}.`,
+            pr.url
+        ];
+        if (pr.body) lines.push('', pr.body);
+        return { message: lines.join('\n'), pullRequest: summary };
+    },
+
+    async 'pr.checks'(call) {
+        const { place, pr } = await pullRequestOf(call);
+        const checks = await call.service.pullRequests.checks(place.target, pr.headRefOid);
+        const failed = (check: CheckRun) => check.status === 'completed' && FAILED_CONCLUSIONS.has(check.conclusion ?? '');
+        const count = (match: (check: CheckRun) => boolean) => checks.filter(match).length;
+        const summary = {
+            total: checks.length,
+            failed: count(failed),
+            pending: count(check => check.status !== 'completed'),
+            passed: count(check => check.status === 'completed' && !failed(check))
+        };
+        const lines = [`#${pr.number}: ${summary.passed} passed, ${summary.failed} failed, ${summary.pending} pending.`];
+        for (const check of checks) lines.push(`  ${check.status === 'completed' ? (check.conclusion ?? 'done') : check.status}  ${check.name}`);
+        return {
+            message: lines.join('\n'),
+            number: pr.number,
+            sha: pr.headRefOid,
+            summary,
+            checks: checks.map(check => ({
+                id: check.id,
+                name: check.name,
+                status: check.status,
+                conclusion: check.conclusion,
+                ...(check.url ? { url: check.url } : {})
+            }))
+        };
+    },
+
+    async 'pr.review'(call) {
+        const { place, pr } = await pullRequestOf(call);
+        openPullRequest(pr);
+        const event = REVIEW_EVENTS[call.text('event') ?? ''];
+        const body = call.text('body') ?? '';
+        if (event !== 'APPROVE' && !body.trim()) throw new CliError('badRequest', 'This review needs a text. Give the body.');
+        const verb = event === 'APPROVE' ? 'Approve' : event === 'REQUEST_CHANGES' ? 'Request changes on' : 'Comment on';
+        await call.approve(`${verb} #${pr.number} "${clip(pr.title, 80)}" in ${place.label}${body ? `: ${clip(body)}` : ''}`);
+        await call.service.pullRequests.review(place.target, pr.number, pr.headRefOid, event, body);
+        call.service.pullRequests.changed({ kind: 'reviewed', pr, event, body });
+        return {
+            message: `${event === 'APPROVE' ? 'Approved' : event === 'REQUEST_CHANGES' ? 'Requested changes on' : 'Commented on'} #${pr.number}.`,
+            number: pr.number,
+            url: pr.url,
+            event
+        };
+    },
+
+    async 'pr.merge'(call) {
+        const { place, pr } = await pullRequestOf(call);
+        openPullRequest(pr);
+        const method = (call.text('method') ?? 'merge') as MergeMethod;
+        await call.approve(`Merge #${pr.number} "${clip(pr.title, 80)}" into ${pr.baseRefName} in ${place.label} (${method})`);
+        await call.service.pullRequests.merge(place.target, pr.number, pr.headRefOid, method);
+        const repo = await repoRefOf(call, place);
+        call.service.pullRequests.changed({ kind: 'merged', pr, ...(repo ? { repo } : {}) });
+        return { message: `Merged #${pr.number} into ${pr.baseRefName}.`, number: pr.number, url: pr.url, method };
+    },
+
+    async 'pr.update'(call) {
+        const { place, pr } = await pullRequestOf(call);
+        const changes = pullRequestChanges(pr, call.input);
+        if (changes.length === 0) return { message: `#${pr.number} has these values already.`, number: pr.number, url: pr.url, changed: [] };
+        await call.approve(`Change #${pr.number} in ${place.label}: ${changes.map(changeText).join(', ')}`);
+        let current = pr;
+        for (const change of changes) {
+            await call.service.pullRequests.change(place.target, pr.number, change);
+            call.service.pullRequests.changed({ kind: 'changed', pr: current, change });
+            current = appliedChange(current, change);
+        }
+        const changed = changes.map(changeText);
+        return { message: `Changed #${pr.number}: ${changed.join(', ')}.`, number: pr.number, url: pr.url, changed };
+    },
+
+    async 'pr.reply'(call) {
+        const { place, pr } = await pullRequestOf(call);
+        const commentId = call.number('comment') ?? 0;
+        const body = call.text('body') ?? '';
+        const thread = threadOf(pr, commentId);
+        if (!thread) {
+            throw new CliError(
+                'notFound',
+                `No review comment of #${pr.number} has the ID ${commentId}. Use pr.get to get the IDs. Only comments on lines of code can get a reply.`
+            );
+        }
+        await call.approve(`Reply to ${thread.comments[0]?.author?.login ?? 'a comment'} on ${thread.path} in #${pr.number}: ${clip(body)}`);
+        await call.service.pullRequests.reply(place.target, pr.number, commentId, body);
+        call.service.pullRequests.changed({ kind: 'reply', pr, threadId: thread.id, commentId, body });
+        return { message: `Replied on ${thread.path} in #${pr.number}.`, number: pr.number, path: thread.path };
+    }
+};

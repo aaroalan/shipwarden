@@ -56,6 +56,11 @@ function viewer(pr: PullRequest) {
  */
 export async function mergePullRequest(target: RepoTarget, pr: PullRequest, method: MergeMethod, repo: RepoRef | undefined): Promise<void> {
     await api().merge(target, pr.number, pr.headRefOid, method);
+    applyMerge(pr, repo);
+}
+
+/** Puts a merge into the cache. */
+function applyMerge(pr: PullRequest, repo: RepoRef | undefined): void {
     if (repo) applyMerged([{ repo, number: pr.number }]);
     // This patch also covers the branch status and the branch summaries. A second patch of a merged item changes nothing.
     writePullRequest(queryClient, pr, mergedPullRequest);
@@ -93,12 +98,17 @@ export const MERGE_STATE_RELOAD_MS = 3_000;
  */
 export async function submitReview(target: RepoTarget, pr: PullRequest, event: ReviewEvent, body: string, comments: PendingComment[]): Promise<void> {
     await api().submitReview(target, pr.number, pr.headRefOid, event, body, comments);
+    await applyReview(pr, event, body, comments.length > 0);
+}
+
+/** Puts a review into the cache. The pull request loads again when the review had comments or changes the merge state. */
+async function applyReview(pr: PullRequest, event: ReviewEvent, body: string, hadComments: boolean): Promise<void> {
     const submittedAt = new Date().toISOString();
     writePullRequest(queryClient, pr, current => reviewedPullRequest(current, { id: localId('review'), event, body, viewer: viewer(current), submittedAt }), {
         state: reviewStateOf(event),
         submittedAt
     });
-    if (comments.length > 0 || changesMergeState(event)) {
+    if (hadComments || changesMergeState(event)) {
         await invalidatePullRequest(queryClient, pr.url);
     }
     if (changesMergeState(event)) {
@@ -203,5 +213,11 @@ export async function applyAgentPullRequestChange(change: AgentPullRequestChange
             );
             return;
         }
+        case 'reviewed':
+            await applyReview(change.pr, change.event, change.body, false);
+            return;
+        case 'merged':
+            applyMerge(change.pr, change.repo);
+            return;
     }
 }

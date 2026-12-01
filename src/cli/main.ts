@@ -1,9 +1,9 @@
-import { readFileSync } from 'fs';
 import { homedir } from 'os';
 import { resolve } from 'path';
-import { exitCodeOf, type CliArgs } from '@shared/cli';
+import { exitCodeOf } from '@shared/cli';
 import { cliConfigPath } from '../main/cli/paths';
 import { parseArgs } from './args';
+import { resolveArgs, UsageError } from './input';
 import { ClientError, readConfig, sendRequest } from './client';
 import { defaultSkillsFolder, installSkill, SKILL_TEXT } from './skill';
 
@@ -42,8 +42,7 @@ async function run(argv: readonly string[]): Promise<number> {
             return 0;
         }
         case 'request': {
-            const args: CliArgs = { ...parsed.args };
-            if (parsed.readStdin) args.prompt = readFileSync(0, 'utf8').trim();
+            const args = resolveArgs(parsed.args, parsed.stdin, parsed.files);
             const config = await readConfig(cliConfigPath(homedir(), process.env));
             const response = await sendRequest(config, parsed.command, args, process.cwd());
             if (!response.ok) {
@@ -67,6 +66,7 @@ run(process.argv.slice(2)).then(
         process.exitCode = code;
     },
     error => {
-        process.exitCode = fail(error instanceof Error ? error.message : String(error), error instanceof ClientError ? error.exitCode : 1);
+        const code = error instanceof ClientError ? error.exitCode : error instanceof UsageError ? 2 : 1;
+        process.exitCode = fail(error instanceof Error ? error.message : String(error), code);
     }
 );

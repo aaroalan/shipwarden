@@ -3,6 +3,9 @@
  * The functions of this module use no Electron API. The app, the CLI, and the tests use them.
  */
 
+import { findOp } from './ops';
+import type { PlanEdit } from './plan-edits';
+import type { Plan } from './plans';
 import type { RemoteTaskChoice } from './remote';
 
 /**
@@ -44,29 +47,18 @@ export const CLI_CONFIG_NAME = 'cli.json';
 /** An environment variable with the path of another config file, for example for a second app data folder. */
 export const CLI_CONFIG_ENV = 'SHIPWARDEN_CLI_CONFIG';
 
-/** The commands that the app knows. The CLI sends one of them in each request. */
-export const CLI_COMMANDS = [
-    'status',
-    'worktree.list',
-    'worktree.create',
-    'worktree.remove',
-    'agent.start',
-    'agent.send',
-    'agent.wait',
-    'task.get',
-    'task.status',
-    'automation.list',
-    'automation.run'
-] as const;
-
-export type CliCommand = (typeof CLI_COMMANDS)[number];
+/**
+ * A command of the CLI is the name of an operation (see `src/shared/ops.ts`), for example "plan.step.add". The first
+ * CLI version sent the same names, so its scripts continue to work.
+ */
+export type CliCommand = string;
 
 export function isCliCommand(value: unknown): value is CliCommand {
-    return typeof value === 'string' && (CLI_COMMANDS as readonly string[]).includes(value);
+    return typeof value === 'string' && findOp(value) !== undefined;
 }
 
-/** The values of a request. Each command reads only the values that it knows. */
-export type CliArgs = Record<string, string | number | boolean | undefined>;
+/** The values of a request: the input of the operation. A "json" value can be any JSON value. */
+export type CliArgs = Record<string, unknown>;
 
 /** One request of the CLI. The CLI writes it as one line of JSON, and then waits for one answer line. */
 export interface CliRequest {
@@ -152,7 +144,16 @@ export type CliPageRequest =
       }
     | { action: 'phone.tasks' }
     /** A worker of the MCP tool start_worker: a new worktree and a new agent. The prompt goes in after the start. */
-    | { action: 'worker.start'; repoPath: string; branch: string; baseRef?: string; agentId: string; model?: string; prompt: string };
+    | { action: 'worker.start'; repoPath: string; branch: string; baseRef?: string; agentId: string; model?: string; prompt: string }
+    /** Stops the agents of the sessions and closes their tabs. */
+    | { action: 'agent.stop'; sessionIds: string[] }
+    /** Saves a new plan. The main process made it valid. */
+    | { action: 'plan.create'; plan: Plan }
+    /** Changes a plan in the queue of plan saves of the page. */
+    | { action: 'plan.edit'; planId: string; edit: PlanEdit }
+    | { action: 'plan.remove'; planId: string }
+    | { action: 'plan.run' | 'plan.pause' | 'plan.resume'; planId: string }
+    | { action: 'plan.step'; planId: string; stepId: string; command: 'continue' | 'done' | 'skip' };
 
 /** The answer of the page. */
 export interface CliPageResult {
@@ -167,6 +168,8 @@ export interface CliPageResult {
     tasks?: RemoteTaskChoice[];
     /** Why `tasks` is empty, for example "Connect a task manager in Settings › Task managers." */
     tasksNote?: string;
+    /** The plan after a plan action. */
+    plan?: Plan;
 }
 
 /** The state of the `shipwarden` link for Settings › Agents. */

@@ -1,0 +1,233 @@
+import { basename } from 'path';
+import type { Automation, AutomationList } from '@shared/automations';
+import type { CliPageRequest, CliPageResult, CliResult } from '@shared/cli';
+import type {
+    BranchStatus,
+    CheckRun,
+    MergeMethod,
+    PullRequest,
+    PullRequestChange,
+    PullRequestSummary,
+    PullRequestFilter,
+    RepoRef,
+    RepoTarget,
+    ReviewEvent
+} from '@shared/github';
+import type { AgentPullRequestChange } from '@shared/mcp';
+import { checkOpInput, findOp, opApproval, type OpSpec } from '@shared/ops';
+import type { Plan } from '@shared/plans';
+import type { Project } from '@shared/projects';
+import type { ConnectionInfo, Task, TaskSource, TaskLink } from '@shared/tasks';
+import type { TerminalSession } from '@shared/terminal';
+import type { DraftSources } from '../automations/automation-drafter';
+import { CliError } from '../cli/cli-server';
+import type { ApprovalRequest } from '../mcp/approvals';
+import { findWorktree, type McpWorktree } from '../mcp/tools';
+
+/** Who runs an operation, and from where. */
+export interface OpContext {
+    source: 'cli' | 'agent';
+    /** The working folder of the CLI. It selects the current worktree. */
+    cwd?: string;
+    /** The worktree of the agent that calls the MCP tool. It is the current worktree, and the key of the approvals. */
+    caller?: string;
+    /** The terminal session of the agent that calls the MCP tool. */
+    sessionId?: string;
+    signal: AbortSignal;
+}
+
+/** The pull request calls of the operations. They go to the review provider of the target. */
+export interface OpsPullRequests {
+    branchStatus(worktree: string): Promise<BranchStatus | null>;
+    /** The repository on the code host of a local repository folder. */
+    repoOf(root: string): Promise<RepoRef | null>;
+    list(repo: RepoRef, filter: PullRequestFilter, query?: string): Promise<PullRequestSummary[]>;
+    get(target: RepoTarget, number: number): Promise<PullRequest>;
+    checks(target: RepoTarget, sha: string): Promise<CheckRun[]>;
+    review(target: RepoTarget, number: number, headSha: string, event: ReviewEvent, body: string): Promise<void>;
+    merge(target: RepoTarget, number: number, headSha: string, method: MergeMethod): Promise<void>;
+    change(target: RepoTarget, number: number, change: PullRequestChange): Promise<void>;
+    reply(target: RepoTarget, number: number, commentId: number, body: string): Promise<void>;
+    /** Tells the page about a change, so it can patch its cached copies. */
+    changed(change: AgentPullRequestChange): void;
+}
+
+/** The task manager calls of the operations. */
+export interface OpsTasks {
+    connections(): Promise<ConnectionInfo[]>;
+    source(connectionId: string): Promise<TaskSource>;
+    request<T>(connectionId: string, method: string, params: unknown): Promise<T>;
+    links(): Promise<Record<string, TaskLink>>;
+    selectedConnection(): Promise<string | undefined>;
+    selectedCollection(connectionId: string): Promise<string | undefined>;
+    /** Tells the page that a task changed, so it can patch its cached copies. */
+    changed(connectionId: string, taskId: string, patch: Partial<Task>): void;
+}
+
+/** The parts of the app that the operations use. The tests give fakes. */
+export interface OpsService {
+    version: string;
+    pid: number;
+    home: string;
+    /** True when Settings › Agents gives agents the MCP tools. */
+    mcpServer(): Promise<boolean>;
+    /** All worktrees of the projects, with their tasks, pull requests, and agents. */
+    worktrees(): Promise<McpWorktree[]>;
+    projects(): Promise<Project[]>;
+    /** Asks the user, as for the MCP write tools. Rejects when the user denies. */
+    approve(request: ApprovalRequest, signal: AbortSignal): Promise<void>;
+    sessions(): Promise<TerminalSession[]>;
+    plans(): Promise<Plan[]>;
+    automations: {
+        list(): Promise<AutomationList>;
+        save(value: unknown, previousId?: string): Promise<Automation>;
+        remove(id: string): Promise<void>;
+        exportText(id: string): Promise<string>;
+    };
+    /** The sources of the agent that writes an automation from a description. */
+    automationDrafter: DraftSources;
+    pullRequests: OpsPullRequests;
+    tasks: OpsTasks;
+    /** Sends a request to the page. Rejects when no window is open. */
+    page(request: CliPageRequest, signal: AbortSignal): Promise<CliPageResult>;
+    now?(): number;
+}
+
+/** Returns the worktree that contains the folder. A nested worktree wins over its parent. */
+export function worktreeAt(list: readonly McpWorktree[], folder: string): McpWorktree | undefined {
+    const path = folder.replace(/\/+$/, '');
+    return list.filter(item => path === item.path || path.startsWith(`${item.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+/** Finds a repository by its path or its folder name. */
+export function findRepo(repos: readonly string[], wanted: string): string | undefined {
+    const text = wanted.trim().replace(/\/+$/, '');
+    const unique = [...new Set(repos)];
+    return unique.find(repo => repo === text) ?? unique.find(repo => basename(repo) === text);
+}
+
+/**
+ * One call of an operation: its spec, its checked input, and the helpers that the handlers share. The helpers select
+ * the worktree, ask for the approval, and send requests to the page.
+ */
+export class OpCall {
+    private worktreeList: Promise<McpWorktree[]> | undefined;
+
+    constructor(
+        readonly spec: OpSpec,
+        readonly input: Record<string, unknown>,
+        readonly context: OpContext,
+        readonly service: OpsService
+    ) {}
+
+    get signal(): AbortSignal {
+        return this.context.signal;
+    }
+
+    /** The name of the operation in the text of an error: the CLI command or the MCP tool. */
+    get command(): string {
+        return this.context.source === 'cli' ? `shipwarden ${this.spec.name.split('.').join(' ')}` : this.spec.name.replace(/\./g, '_');
+    }
+
+    text(name: string): string | undefined {
+        const value = this.input[name];
+        return typeof value === 'string' && value.trim() ? value : undefined;
+    }
+
+    number(name: string): number | undefined {
+        const value = this.input[name];
+        return typeof value === 'number' ? value : undefined;
+    }
+
+    flag(name: string): boolean | undefined {
+        const value = this.input[name];
+        return typeof value === 'boolean' ? value : undefined;
+    }
+
+    now(): number {
+        return (this.service.now ?? Date.now)();
+    }
+
+    worktrees(): Promise<McpWorktree[]> {
+        this.worktreeList ??= this.service.worktrees();
+        return this.worktreeList;
+    }
+
+    /** The current worktree: the worktree of the agent, or the worktree of the working folder of the CLI. */
+    async here(): Promise<McpWorktree | undefined> {
+        const list = await this.worktrees();
+        if (this.context.caller) return list.find(item => item.path === this.context.caller) ?? worktreeAt(list, this.context.caller);
+        return this.context.cwd ? worktreeAt(list, this.context.cwd) : undefined;
+    }
+
+    /** The worktree of the "worktree" value, else the current worktree. */
+    async target(): Promise<McpWorktree> {
+        const list = await this.worktrees();
+        const wanted = this.text('worktree');
+        if (wanted) {
+            const found = findWorktree(list, wanted);
+            if (!found)
+                throw new CliError(
+                    'notFound',
+                    `No worktree has the path, branch, or name "${wanted}". Use worktree.list or list_worktrees to get the worktrees.`
+                );
+            return found;
+        }
+        const here = await this.here();
+        if (!here)
+            throw new CliError(
+                'badRequest',
+                `The folder ${this.context.cwd ?? this.context.caller ?? ''} is not in a worktree of ShipWarden. Give the worktree.`
+            );
+        return here;
+    }
+
+    /** All repository folders of the projects. */
+    async repos(): Promise<string[]> {
+        const projects = await this.service.projects();
+        const fromWorktrees = (await this.worktrees()).map(item => item.repo);
+        return [...new Set([...projects.flatMap(project => project.repos), ...fromWorktrees])];
+    }
+
+    /**
+     * Asks the user to approve the operation. A "read" operation needs no approval. The key of a "write" approval is
+     * the worktree of the agent, else `key`, else the current worktree, else the home folder.
+     */
+    async approve(summary: string, key?: string): Promise<void> {
+        if (this.spec.kind === 'read') return;
+        const worktree = this.context.caller ?? key ?? (await this.here())?.path ?? this.service.home;
+        try {
+            await this.service.approve(
+                { worktree, tool: opApproval(this.spec), summary, source: this.context.source, ...(this.spec.kind === 'confirm' ? { once: true } : {}) },
+                this.signal
+            );
+        } catch (error) {
+            throw new CliError('denied', error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    page(request: CliPageRequest): Promise<CliPageResult> {
+        return this.service.page(request, this.signal);
+    }
+}
+
+/** The handler of an operation. It returns `message` for a person and the other values for a script or an agent. */
+export type OpHandler = (call: OpCall) => Promise<CliResult>;
+
+/** Runs the operations for the CLI and the MCP server. */
+export class OpsRunner {
+    constructor(
+        private readonly service: OpsService,
+        private readonly handlers: Readonly<Record<string, OpHandler>>
+    ) {}
+
+    /** Runs an operation. Throws a CliError for a wrong name, a wrong value, a denied approval, or a missing item. */
+    async run(name: string, raw: Record<string, unknown>, context: OpContext): Promise<CliResult> {
+        const spec = findOp(name);
+        const handler = this.handlers[name];
+        if (!spec || !handler) throw new CliError('badRequest', `The app does not know the operation "${name}".`);
+        const checked = checkOpInput(spec, raw);
+        if ('error' in checked) throw new CliError('badRequest', checked.error);
+        return handler(new OpCall(spec, checked.input, context, this.service));
+    }
+}

@@ -581,7 +581,8 @@ export function App() {
         refreshWorktrees: project.refreshWorktrees,
         removeWorktreeQuietly: worktreeActions.removeWorktreeQuietly,
         startTaskQuietly: worktreeActions.startTaskQuietly,
-        startInNewWorktree: worktreeActions.startInNewWorktree
+        startInNewWorktree: worktreeActions.startInNewWorktree,
+        stopAgent: tabs.closeSession
     });
     const automationsCount = useAutomationRuns().state.runs.filter(run => run.status === 'pending').length;
 

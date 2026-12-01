@@ -197,6 +197,32 @@ describe('McpTools', () => {
         expect(tools.every(tool => tool.inputSchema.type === 'object')).toBe(true);
     });
 
+    it('adds the tools of the operations when it has the runner, and sends their calls to it', async () => {
+        const tools = new McpTools(fakeService());
+        expect(tools.definitions().some(tool => tool.name === 'plan_step_add')).toBe(false);
+        expect(await tools.call('plan_step_add', {}, context())).toBeUndefined();
+        const calls: unknown[] = [];
+        tools.setOps({
+            run: async (name, input, opContext) => {
+                calls.push({ name, input, caller: opContext.caller, sessionId: opContext.sessionId });
+                if (name === 'pr.merge') throw new Error('The user denied pr.merge.');
+                return { message: 'Added the step.', plan: { id: 'p1' } };
+            }
+        });
+        const definitions = tools.definitions();
+        const add = definitions.find(tool => tool.name === 'plan_step_add');
+        expect(add?.inputSchema.required).toEqual(['plan', 'title']);
+        expect(add?.annotations.readOnlyHint).toBe(false);
+        expect(definitions.find(tool => tool.name === 'pr_merge')?.annotations.destructiveHint).toBe(true);
+        // The operations with an older tool of the same work are not tools.
+        expect(definitions.some(tool => tool.name === 'status' || tool.name === 'worktree_list')).toBe(false);
+        expect(new Set(definitions.map(tool => tool.name)).size).toBe(definitions.length);
+        const result = await tools.call('plan_step_add', { plan: 'p1', title: 'T' }, context());
+        expect(result?.structuredContent).toEqual({ message: 'Added the step.', plan: { id: 'p1' } });
+        expect(calls).toEqual([{ name: 'plan.step.add', input: { plan: 'p1', title: 'T' }, caller: '/repo-a', sessionId: 's1' }]);
+        expect(await tools.call('pr_merge', {}, context())).toMatchObject({ isError: true, content: [{ text: 'The user denied pr.merge.' }] });
+    });
+
     it('returns undefined for an unknown tool', async () => {
         expect(await new McpTools(fakeService()).call('delete_everything', {}, context())).toBeUndefined();
     });

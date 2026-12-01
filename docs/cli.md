@@ -26,28 +26,65 @@ In a development checkout, run `npm run build`, then run `bin/shipwarden`. It us
 
 ## Commands
 
-| Command | What it does | Approval |
-|---|---|---|
-| `shipwarden status` | Shows the app, the current worktree, and the number of agents. | No |
-| `shipwarden worktree list [--all]` | Lists the worktrees of the current repository. `--all` lists all projects. | No |
-| `shipwarden worktree create <branch> [--repo <path>] [--base <ref>] [--agent <id>] [--prompt <text>] [--wait]` | Creates a worktree with the setup script of the repository. With `--prompt` or `--agent`, an agent starts in it. | First time in each repository |
-| `shipwarden worktree remove <worktree> [--delete-branch]` | Removes a worktree. A worktree with uncommitted changes, a main worktree, and a worktree with a working agent stay. | First time in each worktree |
-| `shipwarden agent start [--worktree <w>] [--agent <id>] [--prompt <text>] [--wait]` | Starts a new agent tab. Without `--agent`, the agent of the repository starts. | First time in each worktree |
-| `shipwarden agent send <prompt> [--worktree <w>] [--wait] [--timeout <s>]` | Sends a prompt to the agent of the worktree. Without an agent, one starts. `-` reads the prompt from stdin. | First time in each worktree |
-| `shipwarden agent wait [--worktree <w>] [--timeout <s>]` | Waits until the agents of the worktree finish their turn. The default time is 30 minutes. | No |
-| `shipwarden task get [--worktree <w>]` | Shows the task of the worktree, with its newest comments. | No |
-| `shipwarden task status <status> [--worktree <w>]` | Moves the task of the worktree to a status. | The approval of `set_task_status` |
-| `shipwarden automation list` | Lists the automations. | No |
-| `shipwarden automation run <id> [--worktree <w>]` | Runs an automation now, as the play button does. An automation on a task runs only from the Tasks view. | First time in each worktree |
-| `shipwarden skill [install [--dir <folder>]]` | Prints the agent skill file, or installs it. | No |
+The CLI has the same actions as the ShipWarden window. Each command is an operation in `src/shared/ops.ts`. The MCP
+server gives the same operations to agents as tools, so the CLI and the agents always have the same actions. Run
+`shipwarden help` for the list, `shipwarden <group>` for one group, and `shipwarden <command> --help` for all values of
+one command.
+
+| Group | Commands |
+|---|---|
+| App | `status`, `project list` |
+| Worktrees | `worktree list`, `worktree create <branch>`, `worktree remove <worktree>` |
+| Agents | `agent list`, `agent start`, `agent send <prompt>`, `agent wait`, `agent stop [session]` |
+| Plans | `plan list`, `plan get <plan>`, `plan create <title>`, `plan update <plan>`, `plan remove <plan>`, `plan approve <plan>`, `plan run <plan>`, `plan pause <plan>`, `plan resume <plan>` |
+| Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
+| Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation remove <automation>`, `automation run <automation>` |
+| Pull requests | `pr list`, `pr get [number]`, `pr checks [number]`, `pr review [number] --event <approve\|request-changes\|comment>`, `pr merge [number]`, `pr update [number]`, `pr reply [number] --comment <id> --body <text>` |
+| Tasks | `task connections`, `task list`, `task get`, `task create <title>`, `task update`, `task status <status>`, `task comment <body>` |
+| Other | `skill [install [--dir <folder>]]` |
+
+Examples:
+
+```sh
+# Add a step to a plan. "-" reads the description from stdin.
+cat step.md | shipwarden plan step add "Login plan" --title "Add the API" --repo api --description -
+
+# Create a plan from a JSON file, approve it, and run it.
+shipwarden plan create --input @plan.json
+shipwarden plan approve "Login plan" && shipwarden plan run "Login plan"
+
+# Approve and merge a pull request.
+shipwarden pr review 42 --repo acme/api --event approve
+shipwarden pr merge 42 --repo acme/api --method squash
+
+# Create an automation from a description. It starts in dry-run.
+shipwarden automation create "When CI fails on an eng-* branch, send the failed checks to the agent of the worktree"
+
+# Turn an automation off.
+shipwarden automation status nightly-review off
+```
+
+Values:
 
 - A `<worktree>` is a path, a branch, or a name. Without `--worktree`, a command uses the worktree of the working
   folder.
+- A plan is an ID or a title. A step is an ID, a number (1 is the first step), or a title.
+- A `pr` command without a number uses the pull request of the branch of the worktree. `--repo` is a project folder,
+  its name, or `owner/name`.
+- A `task` command without `--task` uses the task of the worktree.
+- A flag name is the kebab-case form of the value, for example `--draft-pull-requests`. A switch is true with the flag,
+  and false with `--no-<flag>` or `--<flag>=false`.
+- The last positional value gets all the words that are left, so a prompt needs no quotes.
+- `-` as a value reads stdin. One value only can read stdin.
+- A JSON value can be text, or `@<file>` to read a file. `--input <json>` gives all values as one JSON object, and
+  `--input @<file>` reads them from a file. A flag wins over the same value in `--input`.
 - `--json` prints the result as JSON, for scripts and agents. The text output is for people.
 - `--wait` waits until the agent that got the prompt finishes its turn. It counts only the state changes after the
   prompt, so it does not end before the turn starts. Use `--wait` in place of a separate `agent wait` after a prompt.
 - The waits read the agent state of the hooks. Claude Code, Codex, Gemini CLI, and opencode report it. For an agent
   without a state, the wait ends at once.
+- The window of ShipWarden must be open for the commands that act on agent tabs, worktrees, plans, and the automation
+  engine.
 
 Exit codes: 0 when the command worked, 1 when it failed, 2 for a wrong command or value, 3 at the timeout, and 4 when
 ShipWarden is not running or its window is closed.
@@ -55,9 +92,15 @@ ShipWarden is not running or its window is closed.
 ## Approvals
 
 The commands that change something use the approvals of the MCP server. The first time in a worktree, ShipWarden shows
-a dialog. **Allow** applies to that command in that worktree until you revoke it in Settings › Agents › MCP server. Without
-an answer in 2 minutes, the command fails. `worktree create` asks for the repository. An automation on a schedule asks
-for its repository. `task status` uses the approval of the MCP tool `set_task_status`, so one approval covers both.
+a dialog. **Allow** applies to that command in that worktree until you revoke it in Settings › Agents › MCP server.
+Without an answer in 2 minutes, the command fails. Outside a worktree, the approval is for the home folder.
+
+- `worktree create` asks for the repository. An automation on a schedule asks for its repository.
+- `task status` uses the approval of the MCP tool `set_task_status`, so one approval covers both. The same is true for
+  each command and its MCP tool.
+- The commands that are difficult to undo ask at each call: `worktree remove`, `agent stop`, `plan remove`,
+  `automation remove`, and `pr merge`.
+- The commands that only read ask nothing.
 
 ## Agent skill
 

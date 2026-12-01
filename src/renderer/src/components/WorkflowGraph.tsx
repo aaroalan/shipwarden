@@ -208,7 +208,9 @@ function GroupNode({
                 </button>
             )}
             {open &&
-                sortGroupJobs(node.jobs).map(job => <JobRow key={job.id} job={job} label={shortJobName(job.name)} selected={job.id === selectedJobId} onSelect={onSelect} />)}
+                sortGroupJobs(node.jobs).map(job => (
+                    <JobRow key={job.id} job={job} label={shortJobName(job.name)} selected={job.id === selectedJobId} onSelect={onSelect} />
+                ))}
         </div>
     );
 }

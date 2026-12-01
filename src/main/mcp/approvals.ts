@@ -47,6 +47,10 @@ export interface ApprovalRequest {
     tool: ApprovalTool;
     /** What the tool wants to do, for example "Move ENG-1 to In review". */
     summary: string;
+    /** Who asks: an agent through the MCP server, or the `shipwarden` CLI. Undefined: the tool name tells it. */
+    source?: 'agent' | 'cli';
+    /** True: the approval applies to this call only, and ShipWarden asks again at the next call. For example a merge. */
+    once?: boolean;
 }
 
 export interface ApprovalGateOptions {
@@ -67,12 +71,13 @@ export class McpApprovalGate {
     constructor(private readonly options: ApprovalGateOptions) {}
 
     async approve(request: ApprovalRequest, signal?: AbortSignal): Promise<void> {
-        if (await this.options.store.has(request.worktree, request.tool)) return;
+        if (!request.once && (await this.options.store.has(request.worktree, request.tool))) return;
         const key = `${request.worktree}\0${request.tool}`;
-        let question = this.pending.get(key);
+        let question = request.once ? undefined : this.pending.get(key);
         if (!question) {
-            question = this.ask(request).finally(() => this.pending.delete(key));
-            this.pending.set(key, question);
+            // Each call of a "once" approval gets its own question. Two calls of another tool share one question.
+            question = request.once ? this.ask(request) : this.ask(request).finally(() => this.pending.delete(key));
+            if (!request.once) this.pending.set(key, question);
         }
         if (!signal) return question;
         // The caller can stop the wait (for example when the agent cancels the call). The question stays for the other callers.
@@ -109,8 +114,8 @@ export class McpApprovalGate {
                 `The user did not approve ${request.tool} in ${formatWait(timeoutMs)}. Tell the user that ShipWarden is waiting for approval, then call the tool again.`
             );
         }
-        if (!answer) throw new Error(`The user denied ${request.tool} for this worktree.`);
-        await this.options.store.add(request.worktree, request.tool);
+        if (!answer) throw new Error(request.once ? `The user denied ${request.tool}.` : `The user denied ${request.tool} for this worktree.`);
+        if (!request.once) await this.options.store.add(request.worktree, request.tool);
     }
 }
 
