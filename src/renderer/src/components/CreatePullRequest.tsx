@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { ExternalLink, GitPullRequest } from 'lucide-react';
 import { hostLabel, targetKey, type BranchStatus, type NewPullRequest, type PullRequestInto, type RepoRef, type RepoTarget } from '@shared/github';
 import { createPullRequest, setPullRequestInto } from '../github/pull-request-mutations';
@@ -8,7 +8,8 @@ import { confirmDialog } from './ConfirmDialog';
 import { openLink } from '../links';
 import { MentionTextarea } from './MentionTextarea';
 import { MentionContext, mentionSourceOfRepo } from './mention-context';
-import { Button, Checkbox, Input, RefreshButton, Select } from './ui';
+import { Button, Checkbox, Combobox, Input, RefreshButton, Select } from './ui';
+import { ciKeys } from '../github/ci-queries';
 import { DraftButton } from './DraftButton';
 import { useTextDraft } from '../app/text-drafts';
 import { LocalWorkNotice } from './LocalWorkNotice';
@@ -56,11 +57,32 @@ export function CreatePullRequest({
     const [body, setBody] = useTextDraft(bodyKey);
     const [draft, setDraft] = useState(false);
     const [draftError, setDraftError] = useState<string>();
+    // The base branch that the user chose, for the repository that gets the pull request. Undefined means the default
+    // branch. A change of that repository (the "Into" field of a fork) clears the choice.
+    const targetRepo = repoName(status.repo);
+    const [baseChoice, setBaseChoice] = useState<{ repo: string; base: string }>();
+    const base = baseChoice?.repo === targetRepo ? baseChoice.base : undefined;
+    // The list of branches loads only when the user opens the combobox. This keeps the API calls low.
+    const [branchesWanted, setBranchesWanted] = useState(false);
+    const branches = useQuery({
+        queryKey: [...ciKeys.branches(target), targetRepo],
+        queryFn: () => window.shipwarden.github.branches(target),
+        enabled: branchesWanted && typeof target === 'string'
+    });
+    // In the same repository, the head branch cannot be the base. The default branch is first in the list.
+    const sameRepo = status.fork?.into !== 'parent';
+    const baseGroups = useMemo(() => {
+        const names = (branches.data ?? []).filter(name => !sameRepo || name !== status.branch);
+        const items = names.map((name, index) => ({ value: name, label: index === 0 ? `${name} (default)` : name }));
+        if (base && !names.includes(base)) items.unshift({ value: base, label: base });
+        return [{ label: '', items }];
+    }, [branches.data, base, sameRepo, status.branch]);
     const mutation = useMutation({
         mutationFn: ({ root, ...request }: { root: string } & NewPullRequest) => createPullRequest(root, request),
         onSuccess: () => {
             setTitle(status.branch);
             setBody('');
+            setBaseChoice(undefined);
         }
     });
     const into = useMutation({ mutationFn: ({ root, value }: { root: string; value: PullRequestInto }) => setPullRequestInto(root, value) });
@@ -74,17 +96,18 @@ export function CreatePullRequest({
 
     const create = async () => {
         if (typeof target !== 'string' || !title.trim()) return;
+        const intoBase = base ? ` into ${base}` : '';
         if (
             !(await confirmDialog({
                 title: fork
-                    ? `Create a ${draft ? 'draft ' : ''}pull request in ${repoName(status.repo)} for ${status.branch}?`
-                    : `Create a ${draft ? 'draft ' : ''}pull request on ${host} for ${status.branch}?`,
+                    ? `Create a ${draft ? 'draft ' : ''}pull request in ${repoName(status.repo)} for ${status.branch}${intoBase}?`
+                    : `Create a ${draft ? 'draft ' : ''}pull request on ${host} for ${status.branch}${intoBase}?`,
                 confirmLabel: 'Create pull request'
             }))
         ) {
             return;
         }
-        mutation.mutate({ root: target, title: title.trim(), body, draft });
+        mutation.mutate({ root: target, title: title.trim(), body, base, draft });
     };
 
     return (
@@ -128,6 +151,20 @@ export function CreatePullRequest({
                             </span>
                         </div>
                     )}
+                    <div className="field">
+                        <span className="field-label">Base branch</span>
+                        <Combobox
+                            value={base}
+                            groups={baseGroups}
+                            placeholder={base ?? 'Default branch'}
+                            searchPlaceholder={branches.isLoading ? 'Loading branches…' : 'Search branches'}
+                            disabled={busy}
+                            title="The branch that the pull request merges into"
+                            aria-label="Base branch"
+                            onOpen={() => setBranchesWanted(true)}
+                            onChange={value => setBaseChoice({ repo: targetRepo, base: value })}
+                        />
+                    </div>
                     <Input value={title} placeholder="Title" onChange={event => setTitle(event.target.value)} disabled={busy} />
                     <MentionContext value={mentionSourceOfRepo(target, { ...status.repo, host: status.host })}>
                         <MentionTextarea className="input textarea" rows={5} value={body} placeholder="Description" onValueChange={setBody} disabled={busy} />
