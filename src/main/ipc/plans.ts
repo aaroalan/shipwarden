@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron';
+import { exportPlanPdf } from '../plans/plan-pdf';
 import { IpcChannels } from '@shared/api';
 import { agentProgramOf } from '@shared/agent-programs';
 import { printCommand } from '@shared/ask-agent';
@@ -7,7 +8,7 @@ import { agentForRepo } from '@shared/settings';
 import type { Services } from '../services';
 import { onlyStrings } from './args';
 
-type PlanIpcDependencies = Pick<Services, 'plans' | 'askRunner' | 'projectWorktrees' | 'settings' | 'certificates' | 'shellReady' | 'networkReady'>;
+type PlanIpcDependencies = Pick<Services, 'plans' | 'window' | 'askRunner' | 'projectWorktrees' | 'settings' | 'certificates' | 'shellReady' | 'networkReady'>;
 
 /** An exploration reads many files. It can take longer than a question about lines of code. */
 const EXPLORE_TIMEOUT_MS = 30 * 60_000;
@@ -29,6 +30,10 @@ export function registerPlanIpc(deps: PlanIpcDependencies): void {
     });
     ipcMain.handle(IpcChannels.plansExplore, (_event, request: unknown) => explore(deps, request));
     ipcMain.handle(IpcChannels.plansCancelExplore, (_event, id: unknown) => askRunner.cancel(`${RUN_PREFIX}${String(id)}`));
+    ipcMain.handle(IpcChannels.plansExportPdf, (_event, html: unknown, fileName: unknown) => {
+        if (typeof html !== 'string' || !html) throw new Error('The plan page is empty. ShipWarden cannot make a PDF.');
+        return exportPlanPdf(deps.window.get(), html, typeof fileName === 'string' ? fileName : 'Plan.pdf');
+    });
 }
 
 /**

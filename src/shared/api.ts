@@ -480,6 +480,11 @@ export interface ShipWardenApi {
         explore(request: PlanExploreRequest): Promise<PlanExploreResult>;
         /** Stops an exploration that runs. */
         cancelExplore(id: string): Promise<void>;
+        /**
+         * Shows a save dialog and prints the HTML page of a plan to a PDF file. Returns the path of the file, or
+         * undefined when the user cancels.
+         */
+        exportPdf(html: string, fileName: string): Promise<string | undefined>;
         /** The main process changed a plan, for example a coordinator run. The page patches its cache with it. */
         onChanged(listener: (plan: Plan) => void): () => void;
     };
@@ -1061,6 +1066,7 @@ export const IpcChannels = {
     plansRename: 'plans:rename',
     plansExplore: 'plans:explore',
     plansCancelExplore: 'plans:cancelExplore',
+    plansExportPdf: 'plans:exportPdf',
     plansChanged: 'plans:changed',
     prGroupsList: 'prGroups:list',
     prGroupsSave: 'prGroups:save',

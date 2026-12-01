@@ -89,7 +89,9 @@ import {
 import { alertDialog, confirmDialog, promptDialog } from '../components/ConfirmDialog';
 import { showContextMenu } from '../components/ContextMenu';
 import { radioGroupKeys } from '../components/keyboard';
-import { Markdown } from '../components/Markdown';
+import { Markdown, renderMarkdown } from '../components/Markdown';
+import { showToast } from '../components/Toast';
+import { planDocumentHtml, planPdfFileName } from '@shared/plan-document';
 import { PromptAgentsCard, type PromptTarget } from '../components/PromptAgentsCard';
 import { collectionsQueryOptions, connectionsQueryOptions } from '../components/tasks/use-task-source';
 import { taskQueryKeys } from '../components/tasks/task-view-logic';
@@ -151,13 +153,14 @@ export function PlanPage(props: Props) {
 }
 
 /** The "More" menu of a plan: review the pull requests together, duplicate, and delete. */
-async function planMenu(plan: Plan, anchor: Element, props: Pick<Props, 'onClosed' | 'onOpenPlan' | 'onOpenGroup'>): Promise<void> {
-    const { onClosed, onOpenPlan, onOpenGroup } = props;
+async function planMenu(plan: Plan, anchor: Element, props: Pick<Props, 'project' | 'repoLabel' | 'onClosed' | 'onOpenPlan' | 'onOpenGroup'>): Promise<void> {
+    const { project, repoLabel, onClosed, onOpenPlan, onOpenGroup } = props;
     const pullRequests = planPullRequests(plan);
     const choice = await showContextMenu(
         [
             ...(pullRequests.length > 0 ? [{ id: 'group', label: 'Review the pull requests together' }] : []),
             { id: 'duplicate', label: plan.status === 'draft' ? 'Duplicate' : 'Duplicate as a new draft' },
+            { id: 'pdf', label: 'Export as PDF…' },
             { id: 'delete', label: 'Delete…', danger: true }
         ],
         anchor
@@ -169,6 +172,15 @@ async function planMenu(plan: Plan, anchor: Element, props: Pick<Props, 'onClose
             onOpenGroup((await syncPlanGroup(plan, pullRequests)).id);
         } catch (error) {
             await alertDialog('ShipWarden could not make the PR group.', errorText(error));
+        }
+    }
+    if (choice === 'pdf') {
+        try {
+            const html = planDocumentHtml(plan, { projectName: project.name, repoLabel, markdown: text => renderMarkdown(text), now: Date.now() });
+            const file = await api.plans.exportPdf(html, planPdfFileName(plan.title));
+            if (file) showToast('PDF exported', file);
+        } catch (error) {
+            await alertDialog('ShipWarden could not export the PDF.', errorText(error));
         }
     }
     if (choice === 'duplicate') {
@@ -590,7 +602,7 @@ function PlanEditor({ plan, project: savedProject, projects, repoLabel, repoColo
                         <IconButton
                             label="More"
                             icon={<MoreHorizontal size={14} />}
-                            onClick={event => void planMenu(draft, event.currentTarget, { onClosed, onOpenPlan, onOpenGroup })}
+                            onClick={event => void planMenu(draft, event.currentTarget, { project, repoLabel, onClosed, onOpenPlan, onOpenGroup })}
                         />
                     </>
                 }
@@ -2039,7 +2051,7 @@ function PlanRun({ plan, project, repoLabel, repoColor, onOpenWorktree, onClosed
                         <IconButton
                             label="More"
                             icon={<MoreHorizontal size={14} />}
-                            onClick={event => void planMenu(plan, event.currentTarget, { onClosed, onOpenPlan, onOpenGroup })}
+                            onClick={event => void planMenu(plan, event.currentTarget, { project, repoLabel, onClosed, onOpenPlan, onOpenGroup })}
                         />
                     </>
                 }
