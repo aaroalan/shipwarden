@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CheckRun } from './github';
-import { buildWorkflowGraph, groupState, matchJobs, shortJobName, type WorkflowJobSpec } from './workflow-graph';
+import { buildWorkflowGraph, groupState, matchJobs, shortJobName, sortGroupJobs, type WorkflowJobSpec } from './workflow-graph';
 
 let nextId = 1;
 
@@ -106,6 +106,22 @@ describe('groupState', () => {
         expect(groupState([job('a'), job('b', { status: 'queued', conclusion: null })])).toMatchObject({ status: 'queued' });
         expect(groupState([job('a', { conclusion: 'skipped' })])).toMatchObject({ conclusion: 'skipped' });
         expect(groupState([job('a')])).toMatchObject({ conclusion: 'success' });
+    });
+});
+
+describe('sortGroupJobs', () => {
+    it('puts the failed jobs first, then the jobs that did not complete, then the completed jobs', () => {
+        const jobs = [
+            job('a'),
+            job('b', { status: 'in_progress', conclusion: null }),
+            job('c', { conclusion: 'skipped' }),
+            job('d', { conclusion: 'failure' }),
+            job('e', { status: 'queued', conclusion: null }),
+            job('f', { conclusion: 'cancelled' }),
+            job('g')
+        ];
+        expect(sortGroupJobs(jobs).map(item => item.name)).toEqual(['d', 'f', 'b', 'e', 'a', 'c', 'g']);
+        expect(jobs.map(item => item.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
     });
 });
 

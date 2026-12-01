@@ -64,6 +64,20 @@ export function groupState(jobs: readonly CheckRun[]): GroupState {
     return { ...base, status: 'completed', conclusion: 'success' };
 }
 
+/** Returns the rank of a job in a group list: 0 for a failed job, 1 for a job that did not complete, 2 for others. */
+function jobRank(job: CheckRun): number {
+    if (FAILED.has(job.conclusion)) return 0;
+    return job.status === 'completed' ? 2 : 1;
+}
+
+/**
+ * Returns the jobs of a group in list order: the failed jobs, then the running and waiting jobs, then the completed
+ * jobs. The order in each rank does not change.
+ */
+export function sortGroupJobs(jobs: readonly CheckRun[]): CheckRun[] {
+    return [...jobs].sort((a, b) => jobRank(a) - jobRank(b));
+}
+
 /**
  * Returns the short name of a job in a group: the inner job of a reusable workflow, or the matrix values of a matrix
  * job. The name of the group already shows the rest.
