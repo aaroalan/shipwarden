@@ -1938,6 +1938,84 @@ code {
     background: var(--border);
 }
 
+/* A split button with a menu of options, as the merge button on GitHub. The menu selects the option of the main button. */
+.split-select {
+    position: relative;
+    display: inline-flex;
+}
+
+.split-select-menu {
+    position: absolute;
+    right: 0;
+    z-index: 60;
+    width: 320px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--raised);
+    box-shadow: 0 10px 30px var(--shadow);
+}
+
+/* Use "up" when the button is at the bottom of a view, for example in a footer. */
+.split-select-menu.up {
+    bottom: calc(100% + 6px);
+}
+
+.split-select-menu.down {
+    top: calc(100% + 6px);
+}
+
+.split-select-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px 8px 6px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+}
+
+.split-select-item:not(:disabled):hover,
+.split-select-item:focus-visible {
+    background: var(--selected);
+    outline: none;
+}
+
+.split-select-item:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.split-select-check {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    padding-top: 1px;
+    color: var(--purple);
+}
+
+.split-select-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.split-select-title {
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.split-select-detail {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
 .row-buttons {
     display: flex;
     flex-wrap: wrap;
@@ -7909,65 +7987,6 @@ button:focus-visible,
     white-space: nowrap;
 }
 
-/* The merge button with its menu of merge methods, as on GitHub. */
-.merge-split {
-    position: relative;
-    display: inline-flex;
-}
-
-/* The footer is at the bottom of the view, so the menu opens up. */
-.merge-menu {
-    top: auto;
-    bottom: calc(100% + 6px);
-    width: 320px;
-}
-
-.merge-menu-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    width: 100%;
-    padding: 8px 10px 8px 6px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text);
-    text-align: left;
-    cursor: pointer;
-}
-
-.merge-menu-item:hover,
-.merge-menu-item:focus-visible {
-    background: var(--selected);
-    outline: none;
-}
-
-.merge-menu-check {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 16px;
-    padding-top: 1px;
-    color: var(--purple);
-}
-
-.merge-menu-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-
-.merge-menu-title {
-    color: var(--text-strong);
-    font-weight: 600;
-}
-
-.merge-menu-detail {
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.4;
-}
-
 .pr-commits {
     flex: 1;
     min-width: 0;
@@ -13026,11 +13045,9 @@ button.pr-summary-cell:hover {
 }
 
 /* In the side column, the merge card is near the top. The menu of the merge methods opens down. */
-.pr-overview-aside .merge-menu {
+.pr-overview-aside .merge-split .split-select-menu {
     top: calc(100% + 6px);
-    right: 0;
     bottom: auto;
-    left: auto;
 }
 
 .pr-meta-row.card-row {
