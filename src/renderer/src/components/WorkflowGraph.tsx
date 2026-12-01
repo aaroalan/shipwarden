@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from
 import { useQuery } from '@tanstack/react-query';
 import { Circle, Workflow } from 'lucide-react';
 import type { CheckRun, RepoTarget } from '@shared/github';
-import { buildWorkflowGraph, groupState, shortJobName, type GraphNode, type WorkflowGraph as Graph } from '@shared/workflow-graph';
+import { buildWorkflowGraph, groupState, shortJobName, sortGroupJobs, type GraphNode, type WorkflowGraph as Graph } from '@shared/workflow-graph';
 import { pluralize } from '@shared/format';
 import { formatDuration } from '../util';
 import { CheckIcon } from './ChecksPanel';
@@ -208,7 +208,7 @@ function GroupNode({
                 </button>
             )}
             {open &&
-                node.jobs.map(job => <JobRow key={job.id} job={job} label={shortJobName(job.name)} selected={job.id === selectedJobId} onSelect={onSelect} />)}
+                sortGroupJobs(node.jobs).map(job => <JobRow key={job.id} job={job} label={shortJobName(job.name)} selected={job.id === selectedJobId} onSelect={onSelect} />)}
         </div>
     );
 }
