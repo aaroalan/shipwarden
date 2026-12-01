@@ -2,11 +2,15 @@ import { useEffect, useRef } from 'react';
 import { manualScheduleEvent, manualWorktreeEvent } from '@shared/automation-events';
 import { branchMatches, manualTarget } from '@shared/automations';
 import type { CliPageRequest, CliPageResult } from '@shared/cli';
+import { applyPlanEdit } from '@shared/plan-edits';
+import { normalizePlan } from '@shared/plans';
 import type { TerminalSession } from '@shared/terminal';
 import type { CreatedWorktree, Worktree } from '@shared/worktrees';
 import { automationListQuery } from '../automations/automation-queries';
 import { automationEngine } from '../automations/engine';
 import { branchSummariesQuery } from '../github/use-branch-status';
+import { cachedPlan, createPlan, removePlan, updatePlan } from '../plans/plan-queries';
+import { planRunner } from '../plans/plan-runner';
 import { queryClient } from '../query-client';
 import { errorText } from '../util';
 import { phoneStart, phoneTasks, type PhoneStartActions } from './phone-start';
@@ -23,6 +27,8 @@ export interface CliBridgeActions extends Pick<PhoneStartActions, 'startTaskQuie
     prepareWorktree(repoPath: string, worktree: CreatedWorktree): Promise<void>;
     refreshWorktrees(repoPath: string): Promise<unknown>;
     removeWorktreeQuietly(repoPath: string, worktree: Worktree, deleteBranch: boolean): Promise<string>;
+    /** Stops the agent of a terminal session and closes its tab. */
+    stopAgent(session: TerminalSession): Promise<void>;
 }
 
 async function findWorktree(repoPath: string, worktreePath: string): Promise<Worktree> {
@@ -91,6 +97,79 @@ export async function runCliRequest(
             return phoneStart(request, latest);
         case 'worker.start':
             return startWorker(request, actions, latest);
+        case 'agent.stop':
+            return stopAgents(request.sessionIds, actions);
+        case 'plan.create':
+        case 'plan.edit':
+        case 'plan.remove':
+        case 'plan.run':
+        case 'plan.pause':
+        case 'plan.resume':
+        case 'plan.step':
+            return runPlanRequest(request);
+    }
+}
+
+async function stopAgents(sessionIds: readonly string[], actions: CliBridgeActions): Promise<CliPageResult> {
+    const sessions = (await api.terminals.list()).filter(session => sessionIds.includes(session.id) && !session.exited);
+    for (const session of sessions) await actions.stopAgent(session);
+    const names = sessions.map(session => session.title).join(', ');
+    return { message: sessions.length ? `Stopped ${names}.` : 'The agents stopped already.' };
+}
+
+/** The newest copy of a plan in the cache. A plan of the CLI must be in the cache, else it does not exist anymore. */
+function planOf(planId: string) {
+    const plan = cachedPlan(planId);
+    if (!plan) throw new Error('The plan does not exist anymore.');
+    return plan;
+}
+
+/**
+ * Runs a plan action of the CLI or the MCP server with the same functions as the Plans view. The edits go into the
+ * queue of plan saves, so they do not overwrite a change of the plan runner.
+ */
+async function runPlanRequest(request: Extract<CliPageRequest, { action: `plan.${string}` }>): Promise<CliPageResult> {
+    switch (request.action) {
+        case 'plan.create': {
+            const plan = normalizePlan(request.plan);
+            if (!plan) throw new Error('The plan is not valid.');
+            return { message: 'Created the plan.', plan: await createPlan(plan) };
+        }
+        case 'plan.edit': {
+            planOf(request.planId);
+            const saved = await updatePlan(request.planId, plan => applyPlanEdit(plan, request.edit, Date.now()));
+            if (!saved) throw new Error('The plan does not exist anymore.');
+            return { message: 'Saved the plan.', plan: saved };
+        }
+        case 'plan.remove': {
+            const plan = planOf(request.planId);
+            if (plan.status === 'running' && !plan.coordinator) await planRunner.pause(plan.id);
+            await removePlan(plan.id);
+            return { message: `Deleted the plan "${plan.title}".` };
+        }
+        case 'plan.run':
+            await planRunner.execute(request.planId);
+            return { message: 'The plan is running.', plan: planOf(request.planId) };
+        case 'plan.pause':
+            await planRunner.pause(request.planId);
+            return { message: 'The plan stops after the current step.', plan: planOf(request.planId) };
+        case 'plan.resume':
+            await planRunner.resume(request.planId);
+            return { message: 'The plan is running again.', plan: planOf(request.planId) };
+        case 'plan.step': {
+            planOf(request.planId);
+            switch (request.command) {
+                case 'continue':
+                    await planRunner.continueStep(request.planId, request.stepId);
+                    return { message: 'ShipWarden is checking the step again.', plan: planOf(request.planId) };
+                case 'done':
+                    await planRunner.markDone(request.planId, request.stepId);
+                    return { message: 'Marked the step as done.', plan: planOf(request.planId) };
+                case 'skip':
+                    await planRunner.skipStep(request.planId, request.stepId);
+                    return { message: 'Skipped the step.', plan: planOf(request.planId) };
+            }
+        }
     }
 }
 

@@ -82,6 +82,9 @@ import { worktreesFromSnapshot } from './mcp/worktree-list';
 import { isCliWriteAction, writeToolLabel } from '@shared/mcp';
 import { CLI_NAME, type CliPageRequest, type CliPageResult } from '@shared/cli';
 import { CliActions } from './cli/cli-actions';
+import { OP_HANDLERS, OpsRunner } from './ops';
+import automationsReference from '../../docs/automations.md?raw';
+import type { DraftSources } from './automations/automation-drafter';
 import { CliHost } from './cli/cli-host';
 import { CliInstaller } from './cli/cli-install';
 import { CliPageBridge } from './cli/page-bridge';
@@ -691,18 +694,25 @@ export function createServices({ window, mainFolder, onBrowserInput, separateDat
         userData,
         version: app.getVersion(),
         geminiHookSettingsPath: hookSettingsPaths(userData).gemini,
-        askUser: ({ worktree, tool, summary }, signal) =>
-            confirm.ask(
+        askUser: ({ worktree, tool, summary, source, once }, signal) => {
+            const fromCli = source ? source === 'cli' : isCliWriteAction(tool);
+            const scope = once
+                ? 'Allow applies to this call only.'
+                : fromCli
+                  ? 'Allow applies to this command in this folder until you revoke it in Settings › Agents.'
+                  : 'Allow applies to this tool in this worktree until you revoke it in Settings › Agents.';
+            return confirm.ask(
                 {
                     title: `${writeToolLabel(tool)}?`,
-                    message: isCliWriteAction(tool)
-                        ? `A ${CLI_NAME} command wants to act on "${basename(worktree)}".\n\n${summary}\n\nAllow applies to this command in this folder until you revoke it in Settings › Agents. Without an answer in 2 minutes, the command fails.`
-                        : `The agent in "${basename(worktree)}" wants to use the ShipWarden tool ${tool}.\n\n${summary}\n\nAllow applies to ${tool} in this worktree until you revoke it in Settings › Agents. Without an answer in 2 minutes, the tool call fails.`,
+                    message: fromCli
+                        ? `A ${CLI_NAME} command wants to act on "${basename(worktree)}".\n\n${summary}\n\n${scope} Without an answer in 2 minutes, the command fails.`
+                        : `The agent in "${basename(worktree)}" wants to use the ShipWarden tool ${tool}.\n\n${summary}\n\n${scope} Without an answer in 2 minutes, the tool call fails.`,
                     confirmLabel: 'Allow',
                     cancelLabel: 'Deny'
                 },
                 signal
-            ),
+            );
+        },
         onApprovalsChanged: approvals => window.send(IpcChannels.mcpApprovalsChanged, approvals),
         onWatchesChanged: watches => window.send(IpcChannels.mcpWatchesChanged, watches),
         service: {
@@ -755,6 +765,94 @@ export function createServices({ window, mainFolder, onBrowserInput, separateDat
         }
     });
     /**
+     * The agent that writes an automation from a description: `shipwarden automation create`, the MCP tool
+     * automation_create, and "Describe it…" in the Automations view.
+     */
+    const automationDrafter: DraftSources = {
+        reference: automationsReference,
+        ask: async (prompt, repo, signal) => {
+            await shellReady;
+            const agent = agentForRepo(await settings.get(), repo);
+            const command = printCommand(agent.command);
+            if (!command) {
+                throw new Error(
+                    `ShipWarden can write an automation only with Claude Code, Codex, Gemini CLI, or opencode. The agent "${agent.name}" runs "${agent.command}". Select a different agent in Settings › Agents.`
+                );
+            }
+            // An empty folder: the prompt has all facts, and the run adds no session to the resume list of a repository.
+            const cwd = join(app.getPath('temp'), 'shipwarden-ask');
+            await mkdir(cwd, { recursive: true });
+            await networkReady;
+            const bundle = certificates.status().bundlePath;
+            const id = `automation-draft:${randomUUID()}`;
+            const cancel = () => askRunner.cancel(id);
+            signal.addEventListener('abort', cancel, { once: true });
+            try {
+                const answer = await askRunner.run(id, {
+                    command,
+                    prompt,
+                    cwd,
+                    env: bundle ? { NODE_EXTRA_CA_CERTS: bundle } : {},
+                    timeoutMs: 10 * 60_000
+                });
+                return { agent: agent.name, answer };
+            } finally {
+                signal.removeEventListener('abort', cancel);
+            }
+        },
+        repos: async () => [...new Set((await projects.get()).projects.flatMap(project => project.repos))],
+        takenIds: async () => (await automations.list()).automations.map(automation => automation.id),
+        connections: async () =>
+            (await tasks.connections()).filter(connection => connection.enabled).map(connection => ({ id: connection.id, name: connection.name }))
+    };
+    /**
+     * The operations of the CLI and the MCP server (`src/shared/ops.ts`). Both run the same code with the same approvals.
+     * The operations that act on agent tabs, the worktree list, the plans, and the automation engine go to the page.
+     */
+    const ops = new OpsRunner(
+        {
+            version: app.getVersion(),
+            pid: process.pid,
+            home: os.homedir(),
+            mcpServer: async () => (await settings.get()).mcpServer,
+            worktrees: async () => worktreesFromSnapshot(await remoteSnapshot.build(), '', true),
+            projects: async () => (await projects.get()).projects,
+            approve: (request, signal) => mcp.approve(request, signal),
+            sessions: () => (terminals.isConnected() ? terminalSessions() : Promise.resolve([])),
+            plans: () => plans.list(),
+            automations,
+            automationDrafter,
+            pullRequests: {
+                branchStatus: worktree => reviewProviders.branchStatus(worktree),
+                repoOf: root => reviewProviders.repoFor(root),
+                list: (repo, filter, query) => reviewProviders.pullRequests(repo, filter, query),
+                get: async (target, number) => (await reviewProviders.for(target)).pullRequest(target, number),
+                checks: async (target, sha) => (await reviewProviders.for(target)).checks(target, sha),
+                review: async (target, number, headSha, event, body) =>
+                    (await reviewProviders.for(target)).submitReview(target, number, headSha, event, body, []),
+                merge: async (target, number, headSha, method) => {
+                    await (await reviewProviders.for(target)).merge(target, number, headSha, method);
+                    stats.merged(target, number, method);
+                },
+                change: async (target, number, change) => (await reviewProviders.for(target)).changePullRequest(target, number, change),
+                reply: async (target, number, commentId, body) => (await reviewProviders.for(target)).replyToComment(target, number, commentId, body),
+                changed: change => window.send(IpcChannels.mcpPullRequestChanged, change)
+            },
+            tasks: {
+                connections: () => tasks.connections(),
+                source: connectionId => tasks.source(connectionId),
+                request: <T>(connectionId: string, method: string, params: unknown) => tasks.request(connectionId, method, params) as Promise<T>,
+                links: () => tasks.allLinks(),
+                selectedConnection: () => tasks.selectedConnection(),
+                selectedCollection: connectionId => tasks.selectedCollection(connectionId),
+                changed: (connectionId, taskId, patch) => window.send(IpcChannels.tasksTaskChanged, connectionId, taskId, patch)
+            },
+            page: (request, signal) => cliPage.request(request, signal)
+        },
+        OP_HANDLERS
+    );
+    mcp.tools.setOps({ run: (name, input, context) => ops.run(name, input, context) });
+    /**
      * The `shipwarden` CLI. Its local socket runs in this process now. The commands use the MCP tools and the same
      * approvals. The commands that act on agent tabs, the worktree list, and the automations go to the page.
      * `CliServer` uses no Electron API, so the background helper can run it later.
@@ -764,18 +862,7 @@ export function createServices({ window, mainFolder, onBrowserInput, separateDat
         configPath: cliConfigPath(os.homedir(), process.env, separateDataFolder ? userData : undefined),
         version: app.getVersion(),
         pid: process.pid,
-        handler: new CliActions({
-            version: app.getVersion(),
-            pid: process.pid,
-            home: os.homedir(),
-            mcpServer: async () => (await settings.get()).mcpServer,
-            worktrees: async () => worktreesFromSnapshot(await remoteSnapshot.build(), '', true),
-            tools: mcp.tools,
-            approve: (request, signal) => mcp.approve(request, signal),
-            sessions: () => (terminals.isConnected() ? terminalSessions() : Promise.resolve([])),
-            automations: async () => (await automations.list()).automations,
-            page: (request, signal) => cliPage.request(request, signal)
-        })
+        handler: new CliActions(ops)
     });
     /** Settings › Agents › "Install the shipwarden command". The link goes to the launcher script in the app. */
     const cliInstaller = new CliInstaller({
@@ -796,6 +883,7 @@ export function createServices({ window, mainFolder, onBrowserInput, separateDat
     const opencodeVersions = new OpencodeVersions(shellReady);
 
     return {
+        automationDrafter,
         window,
         worktrees,
         projects,

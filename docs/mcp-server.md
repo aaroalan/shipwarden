@@ -28,7 +28,8 @@ your config files, and your own MCP servers stay.
 
 ## Tools
 
-All tools act on the worktree of the agent ("this worktree").
+The tools in the first tables act on the worktree of the agent ("this worktree"). The [app tools](#app-tools) can act on
+any part of ShipWarden.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
@@ -127,6 +128,38 @@ worktree, branch, and task. The worker sends its result back, and ShipWarden tel
   result to the agent that started the worker.
 - The window of ShipWarden must be open to start a worker.
 
+### App tools
+
+These tools do what you can do in the ShipWarden window. They can act on any worktree, plan, automation, pull request,
+or task, not only on this worktree. The `shipwarden` CLI has the same actions as commands: the tool `plan_step_add` is
+the command `shipwarden plan step add`. Both come from one list in `src/shared/ops.ts`, so they always match. The full
+arguments of each tool are in the tool list of the server, and in `shipwarden <command> --help`.
+
+| Area | Tools |
+| --- | --- |
+| Projects and worktrees | `project_list`, `worktree_create`, `worktree_remove` |
+| Agents | `agent_list`, `agent_start`, `agent_send`, `agent_wait`, `agent_stop` |
+| Plans | `plan_list`, `plan_get`, `plan_create`, `plan_update`, `plan_remove`, `plan_approve`, `plan_run`, `plan_pause`, `plan_resume` |
+| Steps of a plan | `plan_step_add`, `plan_step_update`, `plan_step_remove`, `plan_step_move`, `plan_step_continue`, `plan_step_done`, `plan_step_skip` |
+| Automations | `automation_list`, `automation_get`, `automation_create`, `automation_save`, `automation_status`, `automation_remove`, `automation_run` |
+| Pull requests | `pr_list`, `pr_get`, `pr_checks`, `pr_review`, `pr_merge`, `pr_update`, `pr_reply` |
+| Tasks | `task_connections`, `task_list`, `task_get`, `task_create`, `task_update`, `task_status`, `task_comment` |
+
+- A `worktree` argument is a path, a branch, or a name. Without it, the tool uses this worktree.
+- A `plan` is an ID or a title. A `step` is an ID, a number (1 is the first step), or a title.
+- The `pr_*` tools take a `number` and a `repo` (a project folder, its name, or `owner/name`). Without them, they use the
+  pull request of the branch of this worktree.
+- The `task_*` tools take a `task` ID and a `connection`. Without them, they use the task of this worktree.
+- A plan edit goes into the same queue of saves as the Plans view, so it does not overwrite a change of the plan runner.
+  Only the steps that did not start can change. A draft runs only when all its steps are reviewed and its decisions are
+  confirmed: `plan_approve` does both.
+- `automation_get` returns the JSON of an automation. Change it, and give it to `automation_save`.
+- `automation_create` makes an automation from a description in natural language. See
+  [Create from a description](automations.md#create-from-a-description).
+- An agent cannot stop its own session with `agent_stop`.
+- The window of ShipWarden must be open for the tools that act on agent tabs, worktrees, plans, and the automation
+  engine.
+
 A tool that fails gives a tool result with `isError`, and the text says what to do. For example: "This worktree has no
 task. Link a task to the worktree in ShipWarden first."
 
@@ -137,11 +170,14 @@ task. Link a task to the worktree in ShipWarden first."
 - The write tools show a dialog the first time in each worktree: `ask_agent`, `set_task_status`, `create_pull_request`,
   `update_pull_request`, `reply_to_comment`, `open_page`, `click`, `type`, and `start_worker`. **Allow** applies to that tool in that
   worktree until you revoke it. **Deny** applies to that call only.
+- The app tools that change something use the same rule. The app tools that only read need no approval.
+- The app tools that are difficult to undo show a dialog at each call: `worktree_remove`, `agent_stop`, `plan_remove`,
+  `automation_remove`, and `pr_merge`. **Allow** applies to that call only.
 - Without an answer in 2 minutes, the dialog closes and the tool call fails with this error: "The user did not approve
   ask_agent in 2 minutes. Tell the user that ShipWarden is waiting for approval, then call the tool again."
 - Settings › Agents › MCP server lists the worktrees with approved tools. **Revoke** removes the approvals of a worktree.
-- The `shipwarden` CLI uses the same approvals for its write commands. The list shows them with "(CLI)". See
-  [cli.md](cli.md).
+- The `shipwarden` CLI uses the same approvals for its write commands. An approval of a tool in a worktree also
+  applies to the same CLI command in that worktree. See [cli.md](cli.md).
 
 ## Security
 

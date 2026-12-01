@@ -10,7 +10,7 @@ import { McpWatches } from './watches';
 
 /** The text that the client gets in the answer to initialize. The agent shows it to the model. */
 const INSTRUCTIONS =
-    'ShipWarden runs this agent in a git worktree. The tools act on this worktree: its task, its pull request and checks, its browser tab, its overlap with other worktrees, and questions to the agents of other worktrees. Call watch_pull_request after you push, so ShipWarden tells you about failed checks, conflicts, and review comments. To split a large task, start worker agents with start_worker, and get their results with wait_for_worker. A worker sends its result with report_result. The write tools need the approval of the user the first time.';
+    'ShipWarden runs this agent in a git worktree. The first tools act on this worktree: its task, its pull request and checks, its browser tab, its overlap with other worktrees, and questions to the agents of other worktrees. Call watch_pull_request after you push, so ShipWarden tells you about failed checks, conflicts, and review comments. To split a large task, start worker agents with start_worker, and get their results with wait_for_worker. A worker sends its result with report_result. The other tools do what the user can do in the ShipWarden window: plan_* for plans and their steps, automation_* for automations, pr_* for any pull request, task_* for any task, worktree_* for worktrees, and agent_* for the agents of other worktrees. The write tools need the approval of the user the first time in each worktree. A merge, a delete, and a stop need the approval at each call.';
 
 export interface McpHostOptions {
     userData: string;

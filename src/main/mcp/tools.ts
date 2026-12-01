@@ -3,6 +3,8 @@ import { WATCH_EVENTS, type AgentPullRequestChange, type McpToolName, type McpWa
 import type { Task, TaskComment, TaskLink, TaskSource, TaskStatus } from '@shared/tasks';
 import type { WorktreeOverlap } from '@shared/worktree-overlap';
 import { MAX_PAGE_ELEMENTS, type ElementTarget, type PageRead } from '@shared/agent-page';
+import { OPS, opInputSchema, opOfTool, opToolName, type OpSpec } from '@shared/ops';
+import type { CliResult } from '@shared/cli';
 import type { ToolContext, ToolDefinition, ToolHost, ToolResult } from './protocol';
 import { watchEventsOf } from './watches';
 
@@ -481,7 +483,7 @@ function errorText(error: unknown): string {
 }
 
 /** Returns the pull request after a change, for the base of the next change. Only the fields of update_pull_request change. */
-function appliedChange(pr: PullRequest, change: PullRequestChange): PullRequest {
+export function appliedChange(pr: PullRequest, change: PullRequestChange): PullRequest {
     switch (change.kind) {
         case 'details':
             return {
@@ -500,7 +502,7 @@ function appliedChange(pr: PullRequest, change: PullRequestChange): PullRequest 
 }
 
 /** Returns the text cut to the length of an approval summary. */
-function clip(text: string, max = MAX_SUMMARY_TEXT): string {
+export function clip(text: string, max = MAX_SUMMARY_TEXT): string {
     const value = text.replace(/\s+/g, ' ').trim();
     return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
@@ -592,7 +594,7 @@ export function pullRequestChanges(pr: PullRequest, args: Record<string, unknown
 }
 
 /** Returns the text of a change for the approval summary and the result. */
-function changeText(change: PullRequestChange): string {
+export function changeText(change: PullRequestChange): string {
     switch (change.kind) {
         case 'details':
             return [
@@ -655,7 +657,7 @@ export function askPromptFor(caller: McpWorktree | undefined, callerPath: string
 }
 
 /** Returns the task for the agent, without the parts that only the task view needs. */
-function taskSummary(task: Task): Record<string, unknown> {
+export function taskSummary(task: Task): Record<string, unknown> {
     return {
         id: task.id,
         ...(task.key ? { key: task.key } : {}),
@@ -677,17 +679,69 @@ export function matchStatus(statuses: readonly TaskStatus[], wanted: string): Ta
     return statuses.find(status => status.id === wanted) ?? statuses.find(status => status.name.trim().toLowerCase() === name);
 }
 
-/** The tools of the ShipWarden MCP server. */
+/** Runs an operation of `src/shared/ops.ts` for an agent. */
+export interface McpOps {
+    run(
+        name: string,
+        input: Record<string, unknown>,
+        context: { source: 'agent'; caller: string; sessionId?: string; signal: AbortSignal }
+    ): Promise<CliResult>;
+}
+
+/** The MCP tool of an operation. */
+export function opToolDefinition(spec: OpSpec): ToolDefinition {
+    const openWorld = spec.name.startsWith('pr.') || spec.name.startsWith('task.');
+    const approval =
+        spec.kind === 'read'
+            ? ''
+            : spec.kind === 'confirm'
+              ? ' Each call needs the approval of the user.'
+              : ' The first call in a worktree needs the approval of the user.';
+    return {
+        name: opToolName(spec.name),
+        title: spec.title,
+        description: `${spec.description}${approval}`,
+        inputSchema: opInputSchema(spec),
+        annotations: {
+            readOnlyHint: spec.kind === 'read',
+            destructiveHint: spec.kind === 'confirm',
+            idempotentHint: spec.kind === 'read',
+            openWorldHint: openWorld
+        }
+    };
+}
+
+/** The MCP tools of the operations. */
+export const OP_TOOL_DEFINITIONS: readonly ToolDefinition[] = OPS.filter(spec => spec.mcp !== false).map(opToolDefinition);
+
+/** The tools of the ShipWarden MCP server: the tools of this file, and the tools of the operations. */
 export class McpTools implements ToolHost {
+    private ops: McpOps | undefined;
+
     constructor(private readonly service: McpToolService) {}
 
+    /** Gives the tools the runner of the operations. The runner needs the approvals of the MCP host, so it comes later. */
+    setOps(ops: McpOps): void {
+        this.ops = ops;
+    }
+
     definitions(): ToolDefinition[] {
-        return [...TOOL_DEFINITIONS];
+        return this.ops ? [...TOOL_DEFINITIONS, ...OP_TOOL_DEFINITIONS] : [...TOOL_DEFINITIONS];
     }
 
     async call(name: string, args: Record<string, unknown>, context: ToolContext): Promise<ToolResult | undefined> {
-        if (!TOOL_DEFINITIONS.some(tool => tool.name === name)) return undefined;
+        const op = this.ops ? opOfTool(name) : undefined;
+        if (!TOOL_DEFINITIONS.some(tool => tool.name === name) && !op) return undefined;
         try {
+            if (op && this.ops) {
+                const result = await this.ops.run(op.name, args, {
+                    source: 'agent',
+                    caller: context.worktree,
+                    ...(context.sessionId ? { sessionId: context.sessionId } : {}),
+                    signal: context.signal
+                });
+                return jsonResult({ ...result });
+            }
             return await this.run(name as McpToolName, args, context);
         } catch (error) {
             return errorResult(error instanceof Error ? error.message : String(error));

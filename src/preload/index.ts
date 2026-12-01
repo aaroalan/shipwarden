@@ -290,6 +290,8 @@ const api: ShipWardenApi = {
         http: request => ipcRenderer.invoke(IpcChannels.automationsHttp, request),
         onChanged: listener => subscribe<[]>(IpcChannels.automationsChanged, listener),
         engineOwned: () => ipcRenderer.invoke(IpcChannels.automationsEngineOwned),
+        draft: (id, description) => ipcRenderer.invoke(IpcChannels.automationsDraft, id, description),
+        cancelDraft: id => ipcRenderer.invoke(IpcChannels.automationsCancelDraft, id),
         onEngineChanged: listener => subscribe<[boolean]>(IpcChannels.automationsEngineChanged, listener),
         onAnswerRun: listener => subscribe<[string, boolean]>(IpcChannels.automationsAnswerRun, listener)
     },

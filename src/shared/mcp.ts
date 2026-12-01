@@ -1,4 +1,5 @@
-import type { BranchStatus, PullRequest, PullRequestChange } from './github';
+import type { BranchStatus, PullRequest, PullRequestChange, RepoRef, ReviewEvent } from './github';
+import { isOpApproval, opApprovalTitle } from './ops';
 
 /**
  * The ShipWarden MCP server: the tools that agents can call, and the approvals of the write tools.
@@ -53,8 +54,11 @@ export type McpReadTool = (typeof MCP_READ_TOOLS)[number];
 export type McpWriteTool = (typeof MCP_WRITE_TOOLS)[number];
 export type McpToolName = McpReadTool | McpWriteTool;
 export type CliWriteAction = (typeof CLI_WRITE_ACTIONS)[number];
-/** A write tool of the MCP server or a write command of the CLI. Each one needs approval the first time. */
-export type ApprovalTool = McpWriteTool | CliWriteAction;
+/**
+ * A write tool of the MCP server, a write command of the first CLI version, or the approval ID of a "write" operation
+ * (see `src/shared/ops.ts`). Each one needs approval the first time.
+ */
+export type ApprovalTool = McpWriteTool | CliWriteAction | (string & {});
 
 /** Returns true when the tool needs approval. */
 export function isWriteTool(name: string): name is McpWriteTool {
@@ -69,19 +73,24 @@ export function isCliWriteAction(name: string): name is CliWriteAction {
 /** The approved write tools and CLI commands of each worktree, by the worktree path. */
 export type McpApprovals = Record<string, ApprovalTool[]>;
 
+/** Returns true for an ID that can go into the approval file. */
+export function isApprovalTool(name: string): boolean {
+    return isWriteTool(name) || isCliWriteAction(name) || isOpApproval(name);
+}
+
 /** Returns valid approvals. A wrong value gives an empty object. Unknown tools and duplicates go away. */
 export function normalizeApprovals(value: unknown): McpApprovals {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const result: McpApprovals = {};
     for (const [worktree, tools] of Object.entries(value as Record<string, unknown>)) {
         if (!worktree.startsWith('/') || !Array.isArray(tools)) continue;
-        const valid = [...new Set(tools.filter((tool): tool is ApprovalTool => typeof tool === 'string' && (isWriteTool(tool) || isCliWriteAction(tool))))];
+        const valid = [...new Set(tools.filter((tool): tool is ApprovalTool => typeof tool === 'string' && isApprovalTool(tool)))];
         if (valid.length > 0) result[worktree] = valid.sort();
     }
     return result;
 }
 
-const WRITE_TOOL_LABELS: Record<ApprovalTool, string> = {
+const WRITE_TOOL_LABELS: Record<McpWriteTool | CliWriteAction, string> = {
     ask_agent: 'Ask the agent of another worktree',
     set_task_status: 'Change the status of the task',
     create_pull_request: 'Create a pull request',
@@ -91,16 +100,16 @@ const WRITE_TOOL_LABELS: Record<ApprovalTool, string> = {
     click: 'Click in the browser',
     type: 'Type in the browser',
     start_worker: 'Start a worker agent',
-    cli_worktree_create: 'Create a worktree (CLI)',
-    cli_worktree_remove: 'Remove a worktree (CLI)',
-    cli_agent_start: 'Start an agent (CLI)',
-    cli_agent_send: 'Send a prompt to an agent (CLI)',
-    cli_automation_run: 'Run an automation (CLI)'
+    cli_worktree_create: 'Create a worktree',
+    cli_worktree_remove: 'Remove a worktree',
+    cli_agent_start: 'Start an agent',
+    cli_agent_send: 'Send a prompt to an agent',
+    cli_automation_run: 'Run an automation'
 };
 
 /** The label of a write tool or a CLI command for the approval dialog and Settings › Agents. */
 export function writeToolLabel(tool: ApprovalTool): string {
-    return WRITE_TOOL_LABELS[tool];
+    return (WRITE_TOOL_LABELS as Record<string, string>)[tool] ?? opApprovalTitle(tool) ?? tool;
 }
 
 /** The pull request events that watch_pull_request can send to the agent. They are the automation triggers with the same names. */
@@ -171,4 +180,8 @@ export type AgentPullRequestChange =
     /** One change of update_pull_request. `pr` is the pull request before the change. */
     | { kind: 'changed'; pr: PullRequest; change: PullRequestChange }
     /** A reply of reply_to_comment at the end of a review thread. `commentId` is the REST ID of the comment that got the reply. */
-    | { kind: 'reply'; pr: PullRequest; threadId: string; commentId: number; body: string };
+    | { kind: 'reply'; pr: PullRequest; threadId: string; commentId: number; body: string }
+    /** A review of the user. `pr` is the pull request before the review. */
+    | { kind: 'reviewed'; pr: PullRequest; event: ReviewEvent; body: string }
+    /** A merge. `repo` is the repository on the code host, when it is known. The Review view and the Dashboard use it. */
+    | { kind: 'merged'; pr: PullRequest; repo?: RepoRef };

@@ -68,6 +68,8 @@ interface Props {
     previousId?: string;
     /** True for an automation from an import. It saves with the status "off". */
     imported?: boolean;
+    /** The automation of "Describe it…": the agent that wrote it, and the problems of its binding. */
+    drafted?: { agent: string; problems: string[] };
     /** The repositories of all projects. */
     repos: string[];
     repoLabel(repo: string): string;
@@ -99,7 +101,7 @@ function triggerLead(trigger: Trigger): string {
 }
 
 /** The form that makes or changes an automation. It has its own top bar with the status, "Cancel", and "Save". */
-export function AutomationEditor({ initial, previousId, imported, repos, repoLabel, agents, onSave, onCancel }: Props) {
+export function AutomationEditor({ initial, previousId, imported, drafted, repos, repoLabel, agents, onSave, onCancel }: Props) {
     const [draft, setDraft] = useState<Automation>(initial);
     const [error, setError] = useState<string>();
     const [notice, setNotice] = useState<string>();
@@ -264,6 +266,14 @@ export function AutomationEditor({ initial, previousId, imported, repos, repoLab
                     {imported && (
                         <p className="automation-note">
                             An imported automation starts "Off". Read the trigger, the prompts, and the actions. Then save it and turn it on in the list.
+                        </p>
+                    )}
+                    {drafted && (
+                        <p className="automation-note">
+                            {drafted.agent} wrote this automation from your description. Read the trigger, the prompts, and the actions, then save it.{' '}
+                            {initial.status === 'dry-run'
+                                ? 'It starts in "Dry run": it records what it would do, and does nothing.'
+                                : `It starts "Off": ${drafted.problems.join(' ')}`}
                         </p>
                     )}
                     {error && <div className="form-error">{error}</div>}

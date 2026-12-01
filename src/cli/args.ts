@@ -1,95 +1,5 @@
 import type { CliArgs, CliCommand } from '@shared/cli';
-
-/** A command of the CLI: its words, the request that it sends, and its help. */
-interface CommandSpec {
-    words: string;
-    command: CliCommand;
-    /** The name of the value that the positional words give. */
-    positional?: string;
-    /** True when the positional value is required. */
-    required?: boolean;
-    /** The flags with a value. */
-    values?: string[];
-    /** The flags without a value. */
-    switches?: string[];
-    usage: string;
-    summary: string;
-}
-
-const COMMANDS: readonly CommandSpec[] = [
-    { words: 'status', command: 'status', usage: 'status', summary: 'Show the app, the current worktree, and the agents.' },
-    {
-        words: 'worktree list',
-        command: 'worktree.list',
-        switches: ['all'],
-        usage: 'worktree list [--all]',
-        summary: 'List the worktrees of the current repository, or of all projects.'
-    },
-    {
-        words: 'worktree create',
-        command: 'worktree.create',
-        positional: 'branch',
-        required: true,
-        values: ['repo', 'base', 'agent', 'prompt', 'timeout'],
-        switches: ['wait'],
-        usage: 'worktree create <branch> [--repo <path>] [--base <ref>] [--agent <id>] [--prompt <text>] [--wait]',
-        summary: 'Create a worktree. With --prompt, an agent starts in it. --wait waits for its turn.'
-    },
-    {
-        words: 'worktree remove',
-        command: 'worktree.remove',
-        positional: 'worktree',
-        required: true,
-        switches: ['delete-branch'],
-        usage: 'worktree remove <worktree> [--delete-branch]',
-        summary: 'Remove a worktree. A worktree with uncommitted changes stays.'
-    },
-    {
-        words: 'agent start',
-        command: 'agent.start',
-        values: ['worktree', 'agent', 'prompt', 'timeout'],
-        switches: ['wait'],
-        usage: 'agent start [--worktree <worktree>] [--agent <id>] [--prompt <text>] [--wait]',
-        summary: 'Start a new agent tab in a worktree. --wait waits for the turn of the prompt.'
-    },
-    {
-        words: 'agent send',
-        command: 'agent.send',
-        positional: 'prompt',
-        required: true,
-        values: ['worktree', 'timeout'],
-        switches: ['wait'],
-        usage: 'agent send <prompt | -> [--worktree <worktree>] [--wait] [--timeout <seconds>]',
-        summary: 'Send a prompt to the agent of a worktree. "-" reads the prompt from stdin. --wait waits for the turn.'
-    },
-    {
-        words: 'agent wait',
-        command: 'agent.wait',
-        values: ['worktree', 'timeout'],
-        usage: 'agent wait [--worktree <worktree>] [--timeout <seconds>]',
-        summary: 'Wait until the agents of a worktree finish their turn.'
-    },
-    { words: 'task get', command: 'task.get', values: ['worktree'], usage: 'task get [--worktree <worktree>]', summary: 'Show the task of a worktree.' },
-    {
-        words: 'task status',
-        command: 'task.status',
-        positional: 'status',
-        required: true,
-        values: ['worktree'],
-        usage: 'task status <status> [--worktree <worktree>]',
-        summary: 'Move the task of a worktree to a status.'
-    },
-    { words: 'automation list', command: 'automation.list', usage: 'automation list', summary: 'List the automations.' },
-    {
-        words: 'automation run',
-        command: 'automation.run',
-        positional: 'automation',
-        required: true,
-        values: ['worktree'],
-        usage: 'automation run <id> [--worktree <worktree>]',
-        summary: 'Run an automation now.'
-    }
-];
+import { OPS, opFlag, opUsage, type OpSpec } from '@shared/ops';
 
 /** The result of the parse. */
 export type ParsedArgs =
@@ -97,104 +7,238 @@ export type ParsedArgs =
     | { kind: 'version' }
     | { kind: 'error'; message: string }
     | { kind: 'skill'; action: 'print' | 'install'; dir?: string; json: boolean }
-    | { kind: 'request'; command: CliCommand; args: CliArgs; json: boolean; readStdin: boolean };
+    | {
+          kind: 'request';
+          command: CliCommand;
+          args: CliArgs;
+          json: boolean;
+          /** The param that gets the text of stdin, for the value "-". */
+          stdin?: string;
+          /** The params that get the text of a file, for a JSON value "@<file>". "input" is the full input. */
+          files?: Record<string, string>;
+      };
 
-/** The text of `shipwarden help`. */
-export function helpText(): string {
+/** The groups of the help, in order. */
+const GROUPS: { prefix: string; title: string }[] = [
+    { prefix: 'status', title: 'App' },
+    { prefix: 'project', title: 'Projects' },
+    { prefix: 'worktree', title: 'Worktrees' },
+    { prefix: 'agent', title: 'Agents' },
+    { prefix: 'plan', title: 'Plans' },
+    { prefix: 'automation', title: 'Automations' },
+    { prefix: 'pr', title: 'Pull requests' },
+    { prefix: 'task', title: 'Tasks' }
+];
+
+const words = (spec: OpSpec) => spec.name.split('.');
+
+/** The first sentence of a text. */
+function firstSentence(text: string): string {
+    const end = text.search(/\.(\s|$)/);
+    return end < 0 ? text : text.slice(0, end + 1);
+}
+
+/** The short usage of a command: the words and the positional values. */
+function shortUsage(spec: OpSpec): string {
+    const positional = spec.params.filter(param => param.positional).map(param => (param.required ? `<${param.name}>` : `[${param.name}]`));
+    return [...words(spec), ...positional].join(' ');
+}
+
+/** The text of `shipwarden help`, or of `shipwarden <group> --help` with a group. */
+export function helpText(group?: string): string {
     const entry = (usage: string, summary: string) => `  shipwarden ${usage}\n      ${summary}`;
+    const groups = GROUPS.filter(item => !group || item.prefix === group);
+    const sections = groups.map(item => {
+        const specs = OPS.filter(spec => words(spec)[0] === item.prefix);
+        return [`${item.title}:`, ...specs.map(spec => entry(shortUsage(spec), firstSentence(spec.description)))].join('\n');
+    });
     return [
         'Control ShipWarden from a terminal. ShipWarden must be open.',
         '',
-        'Commands:',
-        ...COMMANDS.map(spec => entry(spec.usage, spec.summary)),
-        entry('skill [install [--dir <folder>]]', 'Print the agent skill file, or install it (default: ~/.claude/skills).'),
-        '',
+        ...sections.flatMap(section => [section, '']),
+        ...(group ? [] : ['Other:', entry('skill [install [--dir <folder>]]', 'Print the agent skill file, or install it (default: ~/.claude/skills).'), '']),
         'Options:',
-        '  --json      Print the result as JSON.',
-        '  --help      Show this help.',
-        '  --version   Show the version of the CLI.',
+        '  --json            Print the result as JSON.',
+        '  --input <json>    Give all values as one JSON object. "@<file>" reads the file, "-" reads stdin.',
+        '  --help            Show the help. After a command, show all its values.',
+        '  --version         Show the version of the CLI.',
         '',
         'A <worktree> is a path, a branch, or a name. Without --worktree, the command uses the worktree of the working folder.',
-        'The commands that change something ask for your approval in ShipWarden the first time in each worktree.'
+        'A value "-" reads stdin. A JSON value "@<file>" reads the file.',
+        'The commands that change something ask for your approval in ShipWarden the first time in each worktree.',
+        'A merge, a delete, and a stop ask each time.'
     ].join('\n');
+}
+
+/** The help of one command, with all its values. */
+export function commandHelp(spec: OpSpec): string {
+    const lines = [`Usage: shipwarden ${opUsage(spec)}`, '', spec.description];
+    if (spec.params.length > 0) {
+        lines.push('', 'Values:');
+        for (const param of spec.params) {
+            const name = param.positional
+                ? `<${param.name}>`
+                : param.type === 'boolean'
+                  ? `${opFlag(param.name)}, --no-${opFlag(param.name).slice(2)}`
+                  : `${opFlag(param.name)} <${param.type === 'json' ? 'json|@file' : param.type === 'number' ? 'number' : 'text'}>`;
+            const notes = [
+                param.required ? 'Required.' : '',
+                param.enum ? `One of: ${param.enum.join(', ')}.` : '',
+                param.type === 'strings' ? 'Give it more than once for a list.' : ''
+            ]
+                .filter(Boolean)
+                .join(' ');
+            lines.push(`  ${name}`, `      ${param.description}${notes ? ` ${notes}` : ''}`);
+        }
+    }
+    if (spec.kind !== 'read')
+        lines.push(
+            '',
+            spec.kind === 'confirm' ? 'ShipWarden asks for your approval each time.' : 'ShipWarden asks for your approval the first time in each worktree.'
+        );
+    return lines.join('\n');
+}
+
+/** Returns the operation of the longest match of the first words, and the number of words of its name. */
+function matchOp(commandWords: readonly string[]): OpSpec | undefined {
+    let best: OpSpec | undefined;
+    for (const spec of OPS) {
+        const name = words(spec);
+        if (name.length > commandWords.length) continue;
+        if (name.every((word, index) => commandWords[index] === word) && (!best || name.length > words(best).length)) best = spec;
+    }
+    return best;
 }
 
 function camel(name: string): string {
     return name.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
 }
 
-/** The flags that take a value, for all commands. The next word is the value, unless the flag has "=". */
-const VALUE_FLAGS = new Set(['dir', ...COMMANDS.flatMap(spec => spec.values ?? [])]);
-
 /** Parses the words after `shipwarden`. */
 export function parseArgs(argv: readonly string[]): ParsedArgs {
-    const words: string[] = [];
-    const flags = new Map<string, string | true>();
-    for (let index = 0; index < argv.length; index += 1) {
-        const word = argv[index];
+    const flagAt = argv.findIndex(word => word.startsWith('-') && word !== '-');
+    const lead = (flagAt < 0 ? argv : argv.slice(0, flagAt)).filter(word => word !== '--');
+    const has = (...names: string[]) => argv.some(word => names.includes(word));
+    if (has('--version', '-v') && argv.length === 1) return { kind: 'version' };
+    if (argv.length === 0 || lead[0] === 'help') {
+        const target = lead[0] === 'help' ? lead.slice(1) : [];
+        const spec = target.length ? matchOp(target) : undefined;
+        if (spec && words(spec).length === target.length) return { kind: 'help', text: commandHelp(spec) };
+        return { kind: 'help', text: helpText(GROUPS.some(group => group.prefix === target[0]) ? target[0] : undefined) };
+    }
+    if (lead[0] === 'skill') return parseSkill(argv);
+
+    const spec = matchOp(lead);
+    if (!spec) {
+        const group = GROUPS.find(item => item.prefix === lead[0]);
+        if (group) return has('--help', '-h') || lead.length === 1 ? { kind: 'help', text: helpText(group.prefix) } : unknown(lead);
+        if (has('--help', '-h')) return { kind: 'help', text: helpText() };
+        return unknown(lead);
+    }
+    if (has('--help', '-h')) return { kind: 'help', text: commandHelp(spec) };
+    return parseCommand(spec, argv.slice(words(spec).length));
+}
+
+function unknown(lead: readonly string[]): ParsedArgs {
+    return { kind: 'error', message: `Unknown command "${lead.slice(0, 3).join(' ')}". Run "shipwarden help".` };
+}
+
+function parseSkill(argv: readonly string[]): ParsedArgs {
+    const action = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'print';
+    if (action !== 'print' && action !== 'install') return { kind: 'error', message: `Unknown skill command "${action}". Use "skill" or "skill install".` };
+    const dirAt = argv.indexOf('--dir');
+    const inline = argv.find(word => word.startsWith('--dir='));
+    const dir = inline ? inline.slice('--dir='.length) : dirAt >= 0 ? argv[dirAt + 1] : undefined;
+    if (dirAt >= 0 && (!dir || dir.startsWith('--'))) return { kind: 'error', message: 'Give a value after --dir.' };
+    return { kind: 'skill', action, ...(dir ? { dir } : {}), json: argv.includes('--json') };
+}
+
+/** Parses the values of one command. */
+function parseCommand(spec: OpSpec, rest: readonly string[]): ParsedArgs {
+    const usage = `Usage: shipwarden ${opUsage(spec)}`;
+    const args: CliArgs = {};
+    const files: Record<string, string> = {};
+    const positional: string[] = [];
+    let stdin: string | undefined;
+    let json = false;
+    const take = (name: string, value: string): string | undefined => {
+        if (value === '-') {
+            if (stdin) return 'Only one value can read stdin.';
+            stdin = name;
+        }
+        const param = spec.params.find(item => item.name === name);
+        if (value.startsWith('@') && value.length > 1 && (name === 'input' || param?.type === 'json')) files[name] = value.slice(1);
+        if (param?.type === 'strings') {
+            const list = Array.isArray(args[name]) ? (args[name] as string[]) : [];
+            args[name] = [...list, value];
+        } else {
+            args[name] = value;
+        }
+        return undefined;
+    };
+    for (let index = 0; index < rest.length; index += 1) {
+        const word = rest[index];
         if (word === '--') {
-            words.push(...argv.slice(index + 1));
+            positional.push(...rest.slice(index + 1));
             break;
         }
-        if (word === '-h') {
-            flags.set('help', true);
-        } else if (word === '-v') {
-            flags.set('version', true);
-        } else if (word.startsWith('--') && word.length > 2) {
-            const equals = word.indexOf('=');
-            const name = equals > 0 ? word.slice(2, equals) : word.slice(2);
-            if (equals > 0) {
-                flags.set(name, word.slice(equals + 1));
-            } else if (VALUE_FLAGS.has(name)) {
-                const next = argv[index + 1];
-                if (next === undefined || (next.startsWith('--') && next.length > 2)) return { kind: 'error', message: `Give a value after --${name}.` };
-                flags.set(name, next);
-                index += 1;
-            } else {
-                flags.set(name, true);
-            }
-        } else {
-            words.push(word);
+        if (!word.startsWith('--') || word.length <= 2) {
+            positional.push(word);
+            continue;
         }
-    }
-    const json = flags.get('json') === true;
-    if (flags.get('version') === true) return { kind: 'version' };
-    if (words.length === 0 || words[0] === 'help' || flags.get('help') === true) return { kind: 'help', text: helpText() };
-
-    if (words[0] === 'skill') {
-        const action = words[1] ?? 'print';
-        if (action !== 'print' && action !== 'install') return { kind: 'error', message: `Unknown skill command "${action}". Use "skill" or "skill install".` };
-        const dir = flags.get('dir');
-        return { kind: 'skill', action, ...(typeof dir === 'string' ? { dir } : {}), json };
-    }
-
-    const spec = COMMANDS.find(item => item.words === words.slice(0, 2).join(' ')) ?? COMMANDS.find(item => item.words === words[0]);
-    if (!spec) return { kind: 'error', message: `Unknown command "${words.slice(0, 2).join(' ')}". Run "shipwarden help".` };
-    const args: CliArgs = {};
-    for (const [name, value] of flags) {
-        if (name === 'json' || name === 'help') continue;
-        if (spec.switches?.includes(name)) {
-            if (value !== true) return { kind: 'error', message: `The option --${name} takes no value.` };
-            args[camel(name)] = true;
-        } else if (spec.values?.includes(name) && typeof value === 'string') {
-            args[camel(name)] = value;
-        } else {
-            return { kind: 'error', message: `Unknown option --${name} for "${spec.words}". Usage: shipwarden ${spec.usage}` };
+        const equals = word.indexOf('=');
+        const flag = equals > 0 ? word.slice(2, equals) : word.slice(2);
+        const inline = equals > 0 ? word.slice(equals + 1) : undefined;
+        if (flag === 'json' && inline === undefined) {
+            json = true;
+            continue;
         }
+        const negated = flag.startsWith('no-') ? camel(flag.slice(3)) : undefined;
+        const name = flag === 'input' ? 'input' : camel(flag);
+        const param =
+            spec.params.find(item => item.name === name) ?? (negated ? spec.params.find(item => item.name === negated && item.type === 'boolean') : undefined);
+        if (!param && name !== 'input') return { kind: 'error', message: `Unknown option --${flag} for "${words(spec).join(' ')}". ${usage}` };
+        if (param?.type === 'boolean') {
+            if (param.name === negated && inline === undefined) args[param.name] = false;
+            else if (inline === undefined) args[param.name] = true;
+            else if (inline === 'true' || inline === 'false') args[param.name] = inline === 'true';
+            else return { kind: 'error', message: `The option --${flag} takes no value, or "=true" or "=false".` };
+            continue;
+        }
+        let value = inline;
+        if (value === undefined) {
+            const next = rest[index + 1];
+            if (next === undefined || (next.startsWith('--') && next.length > 2)) return { kind: 'error', message: `Give a value after --${flag}.` };
+            value = next;
+            index += 1;
+        }
+        const problem = take(name, value);
+        if (problem) return { kind: 'error', message: problem };
     }
-    const positional = words.slice(spec.words.split(' ').length);
-    if (spec.positional) {
-        const value = positional.join(' ');
-        if (spec.required && !value) return { kind: 'error', message: `Usage: shipwarden ${spec.usage}` };
-        if (value) args[spec.positional] = value;
-    } else if (positional.length > 0) {
-        return { kind: 'error', message: `"${spec.words}" takes no value "${positional[0]}". Usage: shipwarden ${spec.usage}` };
+    const positionals = spec.params.filter(param => param.positional);
+    if (positional.length > 0 && positionals.length === 0) {
+        return { kind: 'error', message: `"${words(spec).join(' ')}" takes no value "${positional[0]}". ${usage}` };
+    }
+    for (const [index, param] of positionals.entries()) {
+        const last = index === positionals.length - 1;
+        const value = last ? positional.slice(index).join(' ') : positional[index];
+        const problem = value ? take(param.name, value) : undefined;
+        if (problem) return { kind: 'error', message: problem };
+    }
+    const inputGiven = 'input' in args;
+    for (const param of spec.params) {
+        if (param.required && args[param.name] === undefined && !inputGiven) return { kind: 'error', message: usage };
     }
     if (typeof args.timeout === 'string') {
         const seconds = Number(args.timeout);
         if (!Number.isFinite(seconds) || seconds <= 0) return { kind: 'error', message: 'The value of --timeout must be a number of seconds.' };
-        args.timeout = seconds;
     }
-    const readStdin = spec.command === 'agent.send' && args.prompt === '-';
-    return { kind: 'request', command: spec.command, args, json, readStdin };
+    return {
+        kind: 'request',
+        command: spec.name,
+        args,
+        json,
+        ...(stdin ? { stdin } : {}),
+        ...(Object.keys(files).length ? { files } : {})
+    };
 }

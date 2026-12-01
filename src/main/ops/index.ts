@@ -1,0 +1,11 @@
+import { AUTOMATION_OPS } from './automation-ops';
+import { CORE_OPS } from './core-ops';
+import type { OpHandler } from './ops-runner';
+import { PLAN_OPS } from './plan-ops';
+import { PR_OPS } from './pr-ops';
+import { TASK_OPS } from './task-ops';
+
+/** The handlers of all operations, by the operation name. Each spec in `src/shared/ops.ts` has one. */
+export const OP_HANDLERS: Readonly<Record<string, OpHandler>> = { ...CORE_OPS, ...PLAN_OPS, ...AUTOMATION_OPS, ...PR_OPS, ...TASK_OPS };
+
+export { OpsRunner, type OpContext, type OpsService } from './ops-runner';

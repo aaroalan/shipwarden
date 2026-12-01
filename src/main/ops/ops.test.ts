@@ -1,0 +1,482 @@
+import { describe, expect, it } from 'vitest';
+import type { Automation } from '@shared/automations';
+import type { CliPageRequest } from '@shared/cli';
+import type { PullRequest } from '@shared/github';
+import type { AgentPullRequestChange } from '@shared/mcp';
+import { OPS } from '@shared/ops';
+import { newPlan, newStep, type Plan } from '@shared/plans';
+import type { Task, TaskStatus } from '@shared/tasks';
+import type { TerminalSession } from '@shared/terminal';
+import type { ApprovalRequest } from '../mcp/approvals';
+import type { McpWorktree } from '../mcp/tools';
+import { OP_HANDLERS } from './index';
+import { findRepo, OpsRunner, worktreeAt, type OpContext, type OpsService } from './ops-runner';
+
+const worktrees: McpWorktree[] = [
+    { path: '/r/app', branch: 'main', name: 'main', repo: '/r/app', isMain: true, agents: [] },
+    { path: '/w/app/login', branch: 'feature/login', name: 'feature/login', repo: '/r/app', isMain: false, agents: [{ title: 'Claude Code', state: 'idle' }] },
+    { path: '/w/app/busy', branch: 'busy', name: 'busy', repo: '/r/app', isMain: false, agents: [{ title: 'Codex', state: 'working' }] },
+    { path: '/r/api', branch: 'main', name: 'main', repo: '/r/api', isMain: true, agents: [] }
+];
+
+const automation = (change: Partial<Automation>): Automation => ({
+    version: 1,
+    id: 'fix-ci',
+    name: 'Fix CI',
+    trigger: { type: 'ci.failed' },
+    actions: [{ type: 'sendToAgent', prompt: 'Fix it' }],
+    limits: { approval: 'auto', maxRunsPerTarget: 3, maxRunning: 2 },
+    status: 'on',
+    binding: {},
+    ...change
+});
+
+const status = (name: string): TaskStatus => ({ id: name.toLowerCase().replace(/ /g, '-'), name, category: 'todo' });
+
+const task: Task = { id: 't1', key: 'ENG-1', title: 'Login', status: status('Open'), description: 'Fix the login.' };
+
+const pullRequest = {
+    number: 7,
+    title: 'Add login',
+    url: 'https://github.com/o/app/pull/7',
+    state: 'OPEN',
+    headRefOid: 'abc',
+    baseRefName: 'main',
+    threads: []
+} as unknown as PullRequest;
+
+function plan(change: Partial<Plan> = {}): Plan {
+    const base = newPlan('p1', 1);
+    const one = { ...newStep('/r/app'), id: 's1', title: 'First' };
+    const two = { ...newStep('/r/api'), id: 's2', title: 'Second' };
+    return { ...base, id: 'plan1', title: 'Login plan', steps: [one, two], ...change };
+}
+
+interface SetupOptions {
+    deny?: boolean;
+    sessions?: TerminalSession[];
+    automations?: Automation[];
+    plans?: Plan[];
+    /** The answers of the automation agent, in order. */
+    answers?: string[];
+}
+
+function setup(options: SetupOptions = {}) {
+    const approvals: ApprovalRequest[] = [];
+    const pages: CliPageRequest[] = [];
+    const taskRequests: { method: string; params: unknown }[] = [];
+    const prCalls: string[] = [];
+    const changes: AgentPullRequestChange[] = [];
+    const saved: { value: unknown; previousId?: string }[] = [];
+    const prompts: string[] = [];
+    const answers = [...(options.answers ?? [])];
+    let time = 1000;
+    const service: OpsService = {
+        version: '1.2.3',
+        pid: 42,
+        home: '/Users/me',
+        mcpServer: async () => true,
+        worktrees: async () => worktrees,
+        projects: async () => [{ id: 'p1', name: 'Shop', repos: ['/r/app', '/r/api'] }],
+        approve: async request => {
+            approvals.push(request);
+            if (options.deny) throw new Error(`The user denied ${request.tool} for this worktree.`);
+        },
+        sessions: async () => options.sessions ?? [],
+        plans: async () => options.plans ?? [plan()],
+        automations: {
+            list: async () => ({ folder: '/a', automations: options.automations ?? [], problems: [] }),
+            save: async (value, previousId) => {
+                saved.push({ value, previousId });
+                return value as Automation;
+            },
+            remove: async () => undefined,
+            exportText: async () => '{}'
+        },
+        automationDrafter: {
+            reference: 'THE REFERENCE',
+            ask: async prompt => {
+                prompts.push(prompt);
+                return { agent: 'Claude Code', answer: answers.shift() ?? '' };
+            },
+            repos: async () => ['/r/app', '/r/api'],
+            takenIds: async () => (options.automations ?? []).map(item => item.id),
+            connections: async () => [{ id: 'c1', name: 'ClickUp' }]
+        },
+        pullRequests: {
+            branchStatus: async worktree => (worktree === '/w/app/login' ? ({ pullRequest: { number: 7 } } as never) : null),
+            repoOf: async () => ({ owner: 'o', name: 'app' }),
+            list: async () => [],
+            get: async (target, number) => {
+                prCalls.push(`get ${typeof target === 'string' ? target : `${target.owner}/${target.name}`} #${number}`);
+                return pullRequest;
+            },
+            checks: async () => [],
+            review: async (_target, number, _sha, event) => void prCalls.push(`review #${number} ${event}`),
+            merge: async (_target, number, sha, method) => void prCalls.push(`merge #${number} ${sha} ${method}`),
+            change: async () => undefined,
+            reply: async () => undefined,
+            changed: change => void changes.push(change)
+        },
+        tasks: {
+            connections: async () => [{ id: 'c1', pluginId: 'clickup', name: 'ClickUp', enabled: true } as never],
+            source: async () => ({ name: 'ClickUp', capabilities: { update: true, statuses: true, edit: true, comments: true, create: true } }) as never,
+            request: async <T>(_connectionId: string, method: string, params: unknown) => {
+                taskRequests.push({ method, params });
+                if (method === 'tasks/statuses') return [status('Open'), status('In review')] as T;
+                if (method === 'comments/list') return [] as T;
+                if (method === 'tasks/update') return { ...task, status: status('In review') } as T;
+                return task as T;
+            },
+            links: async () => ({ '/w/app/login': { connectionId: 'c1', pluginId: 'clickup', taskId: 't1', key: 'ENG-1', title: 'Login' } }),
+            selectedConnection: async () => 'c1',
+            selectedCollection: async () => 'list1',
+            changed: () => undefined
+        },
+        page: async request => {
+            pages.push(request);
+            const result = {
+                message: 'Done.',
+                worktreePath: 'worktreePath' in request ? request.worktreePath : undefined,
+                sessionId: 's1',
+                agent: 'Claude Code'
+            };
+            return request.action === 'plan.create' ? { ...result, plan: request.plan } : result;
+        },
+        now: () => {
+            time += 1000;
+            return time;
+        }
+    };
+    const runner = new OpsRunner(service, OP_HANDLERS);
+    const run = (command: string, args: Record<string, unknown> = {}, cwd = '/w/app/login/src') =>
+        runner.run(command, args, { source: 'cli', cwd, signal: new AbortController().signal });
+    const runAsAgent = (command: string, args: Record<string, unknown> = {}, caller = '/w/app/login', sessionId?: string) =>
+        runner.run(command, args, { source: 'agent', caller, ...(sessionId ? { sessionId } : {}), signal: new AbortController().signal } satisfies OpContext);
+    return { run, runAsAgent, approvals, pages, taskRequests, prCalls, changes, saved, prompts };
+}
+
+describe('the operation list', () => {
+    it('has a handler for each operation, and no handler without an operation', () => {
+        expect(Object.keys(OP_HANDLERS).sort()).toEqual(OPS.map(spec => spec.name).sort());
+    });
+});
+
+describe('worktreeAt and findRepo', () => {
+    it('finds the worktree of a folder, and the nested one first', () => {
+        expect(worktreeAt(worktrees, '/w/app/login/src/a')?.path).toBe('/w/app/login');
+        expect(worktreeAt(worktrees, '/w/app/login')?.path).toBe('/w/app/login');
+        expect(worktreeAt(worktrees, '/w/app/loginx')).toBeUndefined();
+        const nested = [...worktrees, { ...worktrees[0], path: '/r/app/.wt/x', isMain: false }];
+        expect(worktreeAt(nested, '/r/app/.wt/x/y')?.path).toBe('/r/app/.wt/x');
+    });
+    it('finds a repository by its path or its folder name', () => {
+        const repos = ['/r/app', '/r/api'];
+        expect(findRepo(repos, 'api')).toBe('/r/api');
+        expect(findRepo(repos, '/r/app/')).toBe('/r/app');
+        expect(findRepo(repos, 'web')).toBeUndefined();
+    });
+});
+
+describe('OpsRunner', () => {
+    it('checks the input before the handler', async () => {
+        const { run } = setup();
+        await expect(run('nothing')).rejects.toMatchObject({ code: 'badRequest' });
+        await expect(run('worktree.create', {})).rejects.toThrow('needs the value "branch"');
+        await expect(run('status', { all: true })).rejects.toThrow('does not take the value "all"');
+        await expect(run('agent.wait', { timeout: 'soon' })).rejects.toThrow('must be a number');
+    });
+});
+
+describe('the core operations', () => {
+    it('shows the status with the current worktree', async () => {
+        const { run } = setup();
+        const result = await run('status');
+        expect(result).toMatchObject({ version: '1.2.3', pid: 42, mcpServer: true, worktree: '/w/app/login' });
+        expect(result.message).toContain('4 worktrees, 2 agents: 1 working, 0 waiting.');
+    });
+
+    it('lists the worktrees of the current repository, or all with "all"', async () => {
+        const { run } = setup();
+        expect(((await run('worktree.list')).worktrees as McpWorktree[]).map(item => item.path)).toEqual(['/r/app', '/w/app/login', '/w/app/busy']);
+        expect((await run('worktree.list', { all: true })).worktrees).toHaveLength(4);
+        expect((await run('worktree.list', {}, '/tmp')).worktrees).toHaveLength(4);
+    });
+
+    it('asks for approval and sends worktree create to the page', async () => {
+        const { run, approvals, pages } = setup();
+        await run('worktree.create', { branch: 'fix/a', base: 'main', prompt: 'Fix it' });
+        expect(approvals).toEqual([{ worktree: '/r/app', tool: 'cli_worktree_create', summary: 'Create the worktree "fix/a" in app', source: 'cli' }]);
+        expect(pages).toEqual([{ action: 'worktree.create', repoPath: '/r/app', branch: 'fix/a', baseRef: 'main', agentId: undefined, prompt: 'Fix it' }]);
+    });
+
+    it('uses the worktree of the agent as the approval key', async () => {
+        const { runAsAgent, approvals } = setup();
+        await runAsAgent('worktree.create', { branch: 'fix/a', repo: 'api' });
+        expect(approvals[0]).toMatchObject({ worktree: '/w/app/login', tool: 'cli_worktree_create', source: 'agent' });
+    });
+
+    it('needs a repository for worktree create outside a worktree', async () => {
+        const { run, pages } = setup();
+        await expect(run('worktree.create', { branch: 'fix/a' }, '/tmp')).rejects.toMatchObject({ code: 'badRequest' });
+        await run('worktree.create', { branch: 'fix/a', repo: 'api' }, '/tmp');
+        expect(pages[0]).toMatchObject({ repoPath: '/r/api' });
+        await expect(run('worktree.create', { branch: 'feature/login' })).rejects.toThrow('has a worktree already');
+    });
+
+    it('does not send the command when the user denies it', async () => {
+        const { run, pages } = setup({ deny: true });
+        await expect(run('agent.start')).rejects.toMatchObject({ code: 'denied' });
+        expect(pages).toEqual([]);
+    });
+
+    it('removes only a worktree that is not main and has no working agent, with an approval for each call', async () => {
+        const { run, pages, approvals } = setup();
+        await expect(run('worktree.remove', { worktree: 'main' }, '/r/app')).rejects.toThrow('main worktree');
+        await expect(run('worktree.remove', { worktree: 'busy' })).rejects.toThrow('An agent is working');
+        await run('worktree.remove', { worktree: 'feature/login', deleteBranch: true });
+        expect(approvals[0]).toMatchObject({ worktree: '/w/app/login', tool: 'cli_worktree_remove', once: true });
+        expect(pages).toEqual([{ action: 'worktree.remove', repoPath: '/r/app', worktreePath: '/w/app/login', deleteBranch: true }]);
+    });
+
+    it('sends a prompt to the agent of the worktree value', async () => {
+        const { run, pages, approvals } = setup();
+        const result = await run('agent.send', { prompt: 'Run the tests', worktree: 'busy' }, '/tmp');
+        expect(result.message).toBe('Done.');
+        expect(approvals[0]).toMatchObject({ worktree: '/w/app/busy', tool: 'cli_agent_send' });
+        expect(pages).toEqual([{ action: 'agent.send', repoPath: '/r/app', worktreePath: '/w/app/busy', prompt: 'Run the tests' }]);
+        await expect(run('agent.send', { prompt: 'x', worktree: 'nothing' })).rejects.toMatchObject({ code: 'notFound' });
+    });
+
+    it('waits for the turn after a prompt with "wait"', async () => {
+        const session: TerminalSession = {
+            id: 's1',
+            title: 'Claude Code',
+            cwd: '/w',
+            worktreePath: '/w/app/login',
+            isAgent: true,
+            exited: false,
+            agentState: 'done',
+            agentStateAt: 10_000
+        };
+        const { run } = setup({ sessions: [session] });
+        const result = await run('agent.send', { prompt: 'Hi', wait: true });
+        expect(result).toMatchObject({ state: 'done', sessionId: 's1' });
+        expect(result.message).toBe('Done. Claude Code is done.');
+    });
+
+    it('lists and stops the agents of a worktree, but an agent does not stop itself', async () => {
+        const sessions: TerminalSession[] = [
+            { id: 's1', title: 'Claude Code', cwd: '/w', worktreePath: '/w/app/login', isAgent: true, exited: false, agentState: 'idle' },
+            { id: 's2', title: 'zsh', cwd: '/w', worktreePath: '/w/app/login', isAgent: false, exited: false },
+            { id: 's3', title: 'Codex', cwd: '/w', worktreePath: '/w/app/busy', isAgent: true, exited: false, agentState: 'working' }
+        ];
+        const { run, runAsAgent, pages, approvals } = setup({ sessions });
+        expect((await run('agent.list')).agents).toEqual([{ session: 's1', title: 'Claude Code', worktree: '/w/app/login', state: 'idle' }]);
+        expect((await run('agent.list', { all: true })).agents).toHaveLength(2);
+        await run('agent.stop', { worktree: 'busy' });
+        expect(approvals[0]).toMatchObject({ tool: 'agent.stop', once: true });
+        expect(pages).toEqual([{ action: 'agent.stop', sessionIds: ['s3'] }]);
+        await expect(runAsAgent('agent.stop', { session: 's1' }, '/w/app/login', 's1')).rejects.toThrow('cannot stop its own session');
+        await expect(run('agent.stop', { session: 'nothing' })).rejects.toMatchObject({ code: 'notFound' });
+    });
+
+    it('runs an automation on the worktree, and refuses a task automation', async () => {
+        const automations = [
+            automation({}),
+            automation({ id: 'nightly', name: 'Nightly', trigger: { type: 'schedule', days: [1], time: '03:00' }, binding: { repos: ['/r/api'] } }),
+            automation({ id: 'triage', trigger: { type: 'task.new' } as Automation['trigger'] })
+        ];
+        const { run, pages, approvals } = setup({ automations });
+        await run('automation.run', { automation: 'fix-ci' });
+        expect(pages[0]).toEqual({ action: 'automation.run', automationId: 'fix-ci', repoPath: '/r/app', worktreePath: '/w/app/login' });
+        await run('automation.run', { automation: 'Nightly' }, '/tmp');
+        expect(approvals[1]).toMatchObject({ worktree: '/r/api', tool: 'cli_automation_run' });
+        expect(pages[1]).toEqual({ action: 'automation.run', automationId: 'nightly', repoPath: undefined, worktreePath: undefined });
+        await expect(run('automation.run', { automation: 'triage' })).rejects.toThrow('runs on a task');
+        await expect(run('automation.run', { automation: 'none' })).rejects.toMatchObject({ code: 'notFound' });
+    });
+});
+
+describe('the plan operations', () => {
+    it('adds a step to a plan in the repository of the current worktree', async () => {
+        const { run, pages, approvals } = setup();
+        const result = await run('plan.step.add', { plan: 'Login plan', title: 'Third', description: 'Do it', position: 2 });
+        expect(approvals[0]).toMatchObject({ tool: 'plan.step.add', summary: 'Add the step "Third" in the plan "Login plan"' });
+        expect(pages[0]).toEqual({
+            action: 'plan.edit',
+            planId: 'plan1',
+            edit: { kind: 'step.add', step: { title: 'Third', description: 'Do it', repo: '/r/app' }, position: 1 }
+        });
+        expect(result.message).toContain('Added the step.');
+    });
+
+    it('finds the repository of a step by its folder name, and refuses a repository outside the project', async () => {
+        const { run, pages } = setup();
+        await run('plan.step.add', { plan: 'plan1', title: 'Third', repo: 'api' }, '/tmp');
+        expect(pages[0]).toMatchObject({ edit: { step: { repo: '/r/api' } } });
+        await expect(run('plan.step.add', { plan: 'plan1', title: 'Third', repo: 'web' })).rejects.toThrow('has no repository "web"');
+    });
+
+    it('refuses an edit that the plan does not allow, before the approval', async () => {
+        const running = plan({ status: 'running', steps: [{ ...plan().steps[0], status: 'running' }, plan().steps[1]] });
+        const { run, approvals } = setup({ plans: [running] });
+        await expect(run('plan.step.update', { plan: 'plan1', step: '1', title: 'New' })).rejects.toThrow('started already');
+        await expect(run('plan.step.add', { plan: 'plan1', title: 'X', position: 1 })).rejects.toThrow('Give a position of 2 or more');
+        await expect(run('plan.step.update', { plan: 'plan1', step: '9', title: 'New' })).rejects.toMatchObject({ code: 'notFound' });
+        expect(approvals).toEqual([]);
+    });
+
+    it('creates a plan with steps in the project of the current repository', async () => {
+        const { run, pages } = setup();
+        const result = await run('plan.create', {
+            title: 'New work',
+            stack: false,
+            steps: [
+                { title: 'One', description: 'A', reviewed: true },
+                { title: 'Two', repo: 'api' }
+            ]
+        });
+        const created = (pages[0] as Extract<CliPageRequest, { action: 'plan.create' }>).plan;
+        expect(created).toMatchObject({ projectId: 'p1', title: 'New work', status: 'draft', noStack: true });
+        expect(created.steps.map(step => [step.title, step.repo, step.reviewed ?? false])).toEqual([
+            ['One', '/r/app', true],
+            ['Two', '/r/api', false]
+        ]);
+        expect(result.message).toContain('Created the plan.');
+        await expect(run('plan.create', { title: 'X', steps: '{"title":"One"}' })).rejects.toThrow('JSON list');
+    });
+
+    it('runs only a reviewed draft', async () => {
+        const { run, pages } = setup();
+        await expect(run('plan.run', { plan: 'plan1' })).rejects.toThrow('Review 2 steps');
+        const reviewed = plan({ steps: plan().steps.map(step => ({ ...step, reviewed: true })) });
+        const second = setup({ plans: [reviewed] });
+        await second.run('plan.run', { plan: 'plan1' });
+        expect(second.pages).toEqual([{ action: 'plan.run', planId: 'plan1' }]);
+        expect(pages).toEqual([]);
+    });
+
+    it('gives an error for a title that two plans have', async () => {
+        const { run } = setup({ plans: [plan(), plan({ id: 'plan2' })] });
+        await expect(run('plan.get', { plan: 'Login plan' })).rejects.toThrow('plan1, plan2');
+        expect((await run('plan.get', { plan: 'plan2' })).message).toContain('1. First');
+    });
+});
+
+describe('the automation operations', () => {
+    it('sets the status of an automation', async () => {
+        const { run, saved } = setup({ automations: [automation({})] });
+        await run('automation.status', { automation: 'fix-ci', status: 'off' });
+        expect(saved[0].value).toMatchObject({ id: 'fix-ci', status: 'off' });
+        await expect(run('automation.status', { automation: 'fix-ci', status: 'maybe' })).rejects.toThrow('one of: on, off, dry-run');
+    });
+
+    it('saves an automation from JSON text', async () => {
+        const { run, saved, approvals } = setup();
+        await run('automation.save', { automation: JSON.stringify(automation({ id: 'new-one', name: 'New one' })) });
+        expect(approvals[0].summary).toBe('Create the automation "New one"');
+        expect(saved[0].value).toMatchObject({ id: 'new-one' });
+    });
+});
+
+describe('automation.create', () => {
+    const answer = (value: Record<string, unknown>) => `Here it is:\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
+    const definition = {
+        version: 1,
+        id: 'fix-ci',
+        name: 'Fix failed CI',
+        trigger: { type: 'ci.failed' },
+        actions: [{ type: 'sendToAgent', prompt: 'Fix the checks.' }],
+        limits: { approval: 'auto', maxRunsPerTarget: 3, maxRunning: 2 }
+    };
+
+    it('saves the automation of the agent in dry-run with a free ID', async () => {
+        const { run, prompts, saved, approvals } = setup({ automations: [automation({})], answers: [answer({ ...definition, status: 'on' })] });
+        const result = await run('automation.create', { description: 'When CI fails, fix it.' });
+        expect(prompts[0]).toContain('When CI fails, fix it.');
+        expect(prompts[0]).toContain('THE REFERENCE');
+        expect(prompts[0]).toContain('- app: /r/app (the current repository)');
+        expect(prompts[0]).toContain('Taken IDs: fix-ci');
+        expect(saved[0].value).toMatchObject({ id: 'fix-ci-2', name: 'Fix failed CI', status: 'dry-run' });
+        expect(approvals[0]).toMatchObject({ tool: 'automation.create', summary: expect.stringContaining('When: CI failed. Do: Send to the agent.') });
+        expect(result.message).toContain('Created the automation. Claude Code wrote it.');
+    });
+
+    it('gives the error to the agent for one more try', async () => {
+        const { run, prompts, saved } = setup({ answers: ['No JSON here.', answer({ ...definition, trigger: { type: 'ci.broken' } }), answer(definition)] });
+        await expect(run('automation.create', { description: 'Fix CI' })).rejects.toThrow('Claude Code did not write a valid automation');
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1]).toContain('Error: The answer has no JSON object.');
+        expect(saved).toEqual([]);
+    });
+
+    it('shows a draft without the approval, and uses the given repositories', async () => {
+        const { run, saved, approvals } = setup({ answers: [answer(definition)] });
+        const result = await run('automation.create', { description: 'Fix CI', repo: ['api'], status: 'on', draft: true });
+        expect(result).toMatchObject({ saved: false, automation: { status: 'on', binding: { repos: ['/r/api'] } } });
+        expect(saved).toEqual([]);
+        expect(approvals).toEqual([]);
+        await expect(run('automation.create', { description: 'Fix CI', repo: ['web'] })).rejects.toMatchObject({ code: 'notFound' });
+    });
+
+    it('saves an automation with a problem as "off"', async () => {
+        const schedule = {
+            ...definition,
+            trigger: { type: 'schedule', days: [1], time: '09:00' },
+            actions: [{ type: 'startAgent', prompt: 'Review main.' }],
+            binding: { repos: ['/r/gone'] }
+        };
+        const { run, saved } = setup({ answers: [answer(schedule)] });
+        const result = await run('automation.create', { description: 'Each Monday', status: 'on' }, '/tmp');
+        expect(saved[0].value).toMatchObject({ status: 'off' });
+        expect(result.problems).toEqual(['No project has the repository /r/gone.']);
+    });
+});
+
+describe('the pull request operations', () => {
+    it('approves the pull request of the worktree', async () => {
+        const { run, prCalls, changes } = setup();
+        await run('pr.review', { event: 'approve' });
+        expect(prCalls).toEqual(['get /w/app/login #7', 'review #7 APPROVE']);
+        expect(changes[0]).toMatchObject({ kind: 'reviewed', event: 'APPROVE' });
+        await expect(run('pr.review', { event: 'comment' })).rejects.toThrow('needs a text');
+    });
+
+    it('merges a pull request of another repository with an approval for each call', async () => {
+        const { run, prCalls, approvals, changes } = setup();
+        await run('pr.merge', { number: 12, repo: 'o/web', method: 'squash' }, '/tmp');
+        expect(prCalls).toEqual(['get o/web #12', 'merge #7 abc squash']);
+        expect(approvals[0]).toMatchObject({ tool: 'pr.merge', once: true });
+        expect(changes[0]).toMatchObject({ kind: 'merged', repo: { owner: 'o', name: 'web' } });
+    });
+
+    it('needs a number outside a worktree with a pull request', async () => {
+        const { run } = setup();
+        await expect(run('pr.get', { repo: 'api' }, '/tmp')).rejects.toThrow('Give the number');
+        await expect(run('pr.get', { worktree: 'busy' })).rejects.toThrow('has no pull request');
+    });
+});
+
+describe('the task operations', () => {
+    it('reads and moves the task of the worktree', async () => {
+        const { run, taskRequests } = setup();
+        expect((await run('task.get')).message).toContain('ENG-1: Login');
+        expect((await run('task.status', { status: 'in review' })).message).toBe('Moved ENG-1 to "In review".');
+        expect(taskRequests.at(-1)).toEqual({ method: 'tasks/update', params: { id: 't1', status: 'in-review' } });
+        await expect(run('task.status', { status: 'Nope' })).rejects.toThrow('The statuses are: "Open", "In review"');
+    });
+
+    it('comments on any task of a connection', async () => {
+        const { run, taskRequests, approvals } = setup();
+        await run('task.comment', { body: 'Done', task: 't9', connection: 'ClickUp' }, '/tmp');
+        expect(approvals[0]).toMatchObject({ tool: 'task.comment', worktree: '/Users/me' });
+        expect(taskRequests.at(-1)).toEqual({ method: 'comments/create', params: { taskId: 't9', body: 'Done' } });
+    });
+
+    it('creates a task in the selected collection', async () => {
+        const { run, taskRequests } = setup();
+        await run('task.create', { title: 'New', description: 'Body' });
+        expect(taskRequests.at(-1)).toEqual({ method: 'tasks/create', params: { collection: 'list1', title: 'New', description: 'Body' } });
+    });
+});

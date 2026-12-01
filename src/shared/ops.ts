@@ -1,0 +1,734 @@
+/**
+ * The operations of ShipWarden: the actions that the `shipwarden` CLI and the MCP server both give. Each operation has
+ * one spec here. The CLI makes its commands from the specs, and the MCP server makes its tools from the specs, so the
+ * two always have the same actions.
+ *
+ * - The CLI words are the parts of the name: "plan.step.add" is `shipwarden plan step add`.
+ * - The MCP tool name has "_" in place of ".": "plan.step.add" is the tool `plan_step_add`.
+ *
+ * To add an action of the UI to the CLI and the MCP server, add a spec here and a handler in `src/main/ops`.
+ *
+ * The functions of this module use no Electron API. The app, the CLI, and the tests use them.
+ */
+
+/** The type of a value. "strings" is a list of texts. "json" is any JSON value, for example an automation. */
+export type OpParamType = 'string' | 'number' | 'boolean' | 'strings' | 'json';
+
+export interface OpParam {
+    /** The name in the input, in camelCase. The CLI flag is the kebab-case form, for example --delete-branch. */
+    name: string;
+    type: OpParamType;
+    description: string;
+    required?: boolean;
+    /** The values that the param accepts. */
+    enum?: readonly string[];
+    /**
+     * True: the CLI also takes the value as a word after the command, in the order of the params. The last positional
+     * param gets all the words that are left, so a prompt needs no quotes.
+     */
+    positional?: boolean;
+}
+
+/**
+ * "read": the operation changes nothing. It needs no approval.
+ * "write": the operation changes something. The user approves it the first time in each worktree.
+ * "confirm": the operation is difficult to undo, for example a merge. The user approves each call.
+ */
+export type OpKind = 'read' | 'write' | 'confirm';
+
+export interface OpSpec {
+    /** The name, for example "plan.step.add". */
+    name: string;
+    /** A short title for the approval dialog and the MCP tool list. */
+    title: string;
+    description: string;
+    kind: OpKind;
+    params: readonly OpParam[];
+    /**
+     * The ID of the approval in the approval file. Undefined: the name. The commands of the first CLI version keep
+     * their IDs, so the approvals that the user gave stay valid.
+     */
+    approval?: string;
+    /** False: the MCP server does not give this operation as a tool, because a tool of the MCP server does the same. */
+    mcp?: boolean;
+}
+
+const WORKTREE: OpParam = {
+    name: 'worktree',
+    type: 'string',
+    description: 'The worktree: its path, its branch, or its name. Without it, the operation uses the current worktree.'
+};
+const TIMEOUT: OpParam = { name: 'timeout', type: 'number', description: 'The longest time to wait, in seconds. The default is 30 minutes.' };
+const WAIT: OpParam = { name: 'wait', type: 'boolean', description: 'True waits until the agent finishes its turn.' };
+const PLAN: OpParam = { name: 'plan', type: 'string', required: true, positional: true, description: 'The plan: its ID or its title.' };
+const STEP: OpParam = {
+    name: 'step',
+    type: 'string',
+    required: true,
+    positional: true,
+    description: 'The step: its ID, its number (1 is the first step), or its title.'
+};
+const AUTOMATION: OpParam = { name: 'automation', type: 'string', required: true, positional: true, description: 'The automation: its ID or its name.' };
+const PR_NUMBER: OpParam = {
+    name: 'number',
+    type: 'number',
+    positional: true,
+    description: 'The number of the pull request. Without it, the operation uses the pull request of the branch of the worktree.'
+};
+const PR_REPO: OpParam = {
+    name: 'repo',
+    type: 'string',
+    description: 'The repository of the pull request: a folder of a ShipWarden project, its name, or "owner/name". Without it, the repository of the worktree.'
+};
+const TASK: OpParam = { name: 'task', type: 'string', description: 'The ID of the task. Without it, the operation uses the task of the worktree.' };
+const CONNECTION: OpParam = {
+    name: 'connection',
+    type: 'string',
+    description: 'The task manager connection: its ID or its name. Without it, the connection of the worktree task or the selected connection.'
+};
+const PROJECT: OpParam = {
+    name: 'project',
+    type: 'string',
+    description: 'The project: its ID or its name. Without it, the project of the current repository.'
+};
+
+const STEP_FIELDS: readonly OpParam[] = [
+    { name: 'title', type: 'string', description: 'The title of the step.' },
+    { name: 'description', type: 'string', description: 'The work of the step, in Markdown. The agent of the step gets it in its prompt.' },
+    { name: 'repo', type: 'string', description: 'The repository of the step: its folder or its folder name. It must be in the project of the plan.' },
+    { name: 'summary', type: 'string', description: 'A short text about the step for the user.' },
+    { name: 'pullRequest', type: 'boolean', description: 'True opens a pull request when the step is done. The default is true.' },
+    { name: 'skip', type: 'boolean', description: 'True: the plan does not run the step.' },
+    { name: 'reviewed', type: 'boolean', description: 'True marks the step as reviewed. A draft plan runs only when all its steps are reviewed.' }
+];
+
+const PLAN_OPTIONS: readonly OpParam[] = [
+    { name: 'idea', type: 'string', description: 'The idea of the plan, in Markdown.' },
+    { name: 'draftPullRequests', type: 'boolean', description: 'True opens the pull requests of the steps as drafts.' },
+    { name: 'stack', type: 'boolean', description: 'True stacks the steps of one repository: each branch starts from the branch of the step before it.' },
+    { name: 'keepAgents', type: 'boolean', description: 'True keeps the agent of a step after the step is done.' },
+    { name: 'watchCi', type: 'boolean', description: 'True: the agent of a step fixes the failed checks of its pull request. It applies only with keepAgents.' }
+];
+
+export const OPS: readonly OpSpec[] = [
+    /* Status, worktrees, and agents ---------------------------------------------------------------------------------- */
+    {
+        name: 'status',
+        title: 'Show the status',
+        description: 'Shows the app, the current worktree, and the number of agents.',
+        kind: 'read',
+        params: [],
+        mcp: false
+    },
+    {
+        name: 'project.list',
+        title: 'List the projects',
+        description: 'Lists the ShipWarden projects and the folders of their repositories.',
+        kind: 'read',
+        params: []
+    },
+    {
+        name: 'worktree.list',
+        title: 'List the worktrees',
+        description: 'Lists the worktrees of the current repository. "all" lists the worktrees of all projects.',
+        kind: 'read',
+        params: [{ name: 'all', type: 'boolean', description: 'True lists the worktrees of all projects.' }],
+        mcp: false
+    },
+    {
+        name: 'worktree.create',
+        title: 'Create a worktree',
+        description: 'Creates a worktree with the setup script of the repository. With a prompt or an agent, an agent starts in it.',
+        kind: 'write',
+        approval: 'cli_worktree_create',
+        params: [
+            { name: 'branch', type: 'string', required: true, positional: true, description: 'The branch of the new worktree.' },
+            { name: 'repo', type: 'string', description: 'The repository: its folder or its folder name. Without it, the current repository.' },
+            { name: 'base', type: 'string', description: 'The branch or commit that the new branch starts from. Without it, the default branch.' },
+            { name: 'agent', type: 'string', description: 'The ID of the agent to start. Without it, the agent of the repository.' },
+            { name: 'prompt', type: 'string', description: 'The prompt for the new agent.' },
+            WAIT,
+            TIMEOUT
+        ]
+    },
+    {
+        name: 'worktree.remove',
+        title: 'Remove a worktree',
+        description: 'Removes a worktree. ShipWarden keeps a worktree with uncommitted changes, a main worktree, and a worktree with a working agent.',
+        kind: 'confirm',
+        approval: 'cli_worktree_remove',
+        params: [
+            { ...WORKTREE, required: true, positional: true, description: 'The worktree to remove: its path, its branch, or its name.' },
+            { name: 'deleteBranch', type: 'boolean', description: 'True also deletes the branch.' }
+        ]
+    },
+    {
+        name: 'agent.list',
+        title: 'List the agents',
+        description: 'Lists the agent sessions of a worktree with their state and their last message. "all" lists the agents of all worktrees.',
+        kind: 'read',
+        params: [WORKTREE, { name: 'all', type: 'boolean', description: 'True lists the agents of all worktrees.' }]
+    },
+    {
+        name: 'agent.start',
+        title: 'Start an agent',
+        description: 'Starts a new agent tab in a worktree. Without an agent ID, the agent of the repository starts.',
+        kind: 'write',
+        approval: 'cli_agent_start',
+        params: [
+            WORKTREE,
+            { name: 'agent', type: 'string', description: 'The ID of the agent in Settings › Agents.' },
+            { name: 'prompt', type: 'string', description: 'The first prompt.' },
+            WAIT,
+            TIMEOUT
+        ]
+    },
+    {
+        name: 'agent.send',
+        title: 'Send a prompt to an agent',
+        description: 'Sends a prompt to the agent of a worktree. Without an agent, one starts. In the CLI, "-" reads the prompt from stdin.',
+        kind: 'write',
+        approval: 'cli_agent_send',
+        params: [
+            { name: 'prompt', type: 'string', required: true, positional: true, description: 'The prompt.' },
+            WORKTREE,
+            { name: 'session', type: 'string', description: 'The ID of the agent session, from agent.list. Without it, the newest agent of the worktree.' },
+            WAIT,
+            TIMEOUT
+        ]
+    },
+    {
+        name: 'agent.wait',
+        title: 'Wait for an agent',
+        description: 'Waits until the agents of a worktree finish their turn.',
+        kind: 'read',
+        params: [WORKTREE, TIMEOUT]
+    },
+    {
+        name: 'agent.stop',
+        title: 'Stop an agent',
+        description: 'Stops an agent and closes its tab. Give the session, or the worktree to stop all its agents.',
+        kind: 'confirm',
+        params: [{ name: 'session', type: 'string', positional: true, description: 'The ID of the agent session, from agent.list.' }, WORKTREE]
+    },
+
+    /* Plans ------------------------------------------------------------------------------------------------------------ */
+    {
+        name: 'plan.list',
+        title: 'List the plans',
+        description: 'Lists the plans with their status and their number of steps.',
+        kind: 'read',
+        params: [
+            { ...PROJECT, description: 'The project: its ID or its name. Without it, the plans of all projects.' },
+            { name: 'status', type: 'string', enum: ['draft', 'running', 'paused', 'done'], description: 'Shows only the plans with this status.' }
+        ]
+    },
+    {
+        name: 'plan.get',
+        title: 'Get a plan',
+        description: 'Returns a plan with all its steps, its decisions, and the state of each step.',
+        kind: 'read',
+        params: [PLAN]
+    },
+    {
+        name: 'plan.create',
+        title: 'Create a plan',
+        description:
+            'Creates a draft plan in a project. "steps" is a list of steps, each with "title", "description", and "repo", and optionally "summary", "pullRequest", and "reviewed".',
+        kind: 'write',
+        params: [
+            { name: 'title', type: 'string', required: true, positional: true, description: 'The title of the plan.' },
+            PROJECT,
+            ...PLAN_OPTIONS,
+            { name: 'steps', type: 'json', description: 'The steps: a JSON list of objects with the step fields.' }
+        ]
+    },
+    {
+        name: 'plan.update',
+        title: 'Change a plan',
+        description: 'Changes the title, the idea, or the options of a plan. Give only the values to change.',
+        kind: 'write',
+        params: [PLAN, { name: 'title', type: 'string', description: 'The new title.' }, ...PLAN_OPTIONS]
+    },
+    {
+        name: 'plan.remove',
+        title: 'Delete a plan',
+        description: 'Deletes a plan. The worktrees, the branches, and the pull requests of its steps stay.',
+        kind: 'confirm',
+        params: [PLAN]
+    },
+    {
+        name: 'plan.approve',
+        title: 'Approve a plan',
+        description: 'Marks all steps of a draft plan as reviewed and confirms all its decisions, so the plan can run.',
+        kind: 'write',
+        params: [PLAN]
+    },
+    {
+        name: 'plan.run',
+        title: 'Run a plan',
+        description: 'Runs a draft plan: ShipWarden makes the new tasks and starts the first step. All steps must be reviewed.',
+        kind: 'write',
+        params: [PLAN]
+    },
+    {
+        name: 'plan.pause',
+        title: 'Pause a plan',
+        description: 'Stops a running plan after the current step. The agent of the current step continues its turn.',
+        kind: 'write',
+        params: [PLAN]
+    },
+    {
+        name: 'plan.resume',
+        title: 'Resume a plan',
+        description: 'Continues a paused plan.',
+        kind: 'write',
+        params: [PLAN]
+    },
+    {
+        name: 'plan.step.add',
+        title: 'Add a step to a plan',
+        description: 'Adds a step to a draft plan, or adds a pending step to a running plan. Without a position, the step goes last.',
+        kind: 'write',
+        params: [
+            PLAN,
+            ...STEP_FIELDS.map(param => (param.name === 'title' ? { ...param, required: true } : param)),
+            { name: 'position', type: 'number', description: 'The position of the new step. 1 is the first step. Without it, the step goes last.' }
+        ]
+    },
+    {
+        name: 'plan.step.update',
+        title: 'Change a step of a plan',
+        description: 'Changes a step that did not start. Give only the values to change.',
+        kind: 'write',
+        params: [PLAN, STEP, ...STEP_FIELDS]
+    },
+    {
+        name: 'plan.step.remove',
+        title: 'Remove a step from a plan',
+        description: 'Removes a step that did not start.',
+        kind: 'write',
+        params: [PLAN, STEP]
+    },
+    {
+        name: 'plan.step.move',
+        title: 'Move a step of a plan',
+        description: 'Moves a step that did not start to a different position.',
+        kind: 'write',
+        params: [PLAN, STEP, { name: 'to', type: 'number', required: true, description: 'The new position. 1 is the first step.' }]
+    },
+    {
+        name: 'plan.step.continue',
+        title: 'Continue a step',
+        description: 'Continues a step that stopped and needs the user. ShipWarden checks the work of the agent again.',
+        kind: 'write',
+        params: [PLAN, STEP]
+    },
+    {
+        name: 'plan.step.done',
+        title: 'Mark a step as done',
+        description: 'Marks a step as done. The plan then starts the next step.',
+        kind: 'write',
+        params: [PLAN, STEP]
+    },
+    {
+        name: 'plan.step.skip',
+        title: 'Skip a step',
+        description: 'Skips a step. The plan then starts the next step.',
+        kind: 'write',
+        params: [PLAN, STEP]
+    },
+
+    /* Automations ------------------------------------------------------------------------------------------------------ */
+    {
+        name: 'automation.list',
+        title: 'List the automations',
+        description: 'Lists the automations with their ID, their status, and their trigger.',
+        kind: 'read',
+        params: []
+    },
+    {
+        name: 'automation.get',
+        title: 'Get an automation',
+        description: 'Returns the full JSON of an automation. Change it and give it to automation.save to change the automation.',
+        kind: 'read',
+        params: [AUTOMATION]
+    },
+    {
+        name: 'automation.save',
+        title: 'Save an automation',
+        description:
+            'Creates or replaces an automation. "automation" is the JSON of the automation, as automation.get returns it. An automation with the same ID is replaced. To rename the ID, give "previousId".',
+        kind: 'write',
+        params: [
+            { name: 'automation', type: 'json', required: true, description: 'The JSON of the automation.' },
+            { name: 'previousId', type: 'string', description: 'The old ID of the automation, when the ID changes.' }
+        ]
+    },
+    {
+        name: 'automation.create',
+        title: 'Create an automation from a description',
+        description:
+            'Creates an automation from a description in natural language. An agent writes the automation, and ShipWarden checks it. The new automation starts in "dry-run": it records what it would do, and does nothing. Read the result, then use automation.status to turn it on.',
+        kind: 'write',
+        params: [
+            {
+                name: 'description',
+                type: 'string',
+                required: true,
+                positional: true,
+                description:
+                    'What the automation does, in your words. For example: "When CI fails on an eng-* branch, send the failed checks to the agent of the worktree."'
+            },
+            {
+                name: 'repo',
+                type: 'strings',
+                description:
+                    'A repository of the automation: its folder or its folder name. Without it, the agent selects the repositories from the description.'
+            },
+            { name: 'status', type: 'string', enum: ['on', 'off', 'dry-run'], description: 'The status of the new automation. The default is "dry-run".' },
+            { name: 'draft', type: 'boolean', description: 'True only shows the automation. ShipWarden does not save it.' }
+        ]
+    },
+    {
+        name: 'automation.status',
+        title: 'Turn an automation on or off',
+        description: 'Sets the status of an automation: "on", "off", or "dry-run".',
+        kind: 'write',
+        params: [
+            AUTOMATION,
+            { name: 'status', type: 'string', required: true, positional: true, enum: ['on', 'off', 'dry-run'], description: 'The new status.' }
+        ]
+    },
+    {
+        name: 'automation.remove',
+        title: 'Delete an automation',
+        description: 'Deletes an automation and its file.',
+        kind: 'confirm',
+        params: [AUTOMATION]
+    },
+    {
+        name: 'automation.run',
+        title: 'Run an automation',
+        description: 'Runs an automation now, as the play button does. An automation on a task runs only from the Tasks view.',
+        kind: 'write',
+        approval: 'cli_automation_run',
+        params: [AUTOMATION, WORKTREE]
+    },
+
+    /* Pull requests ---------------------------------------------------------------------------------------------------- */
+    {
+        name: 'pr.list',
+        title: 'List the pull requests',
+        description: 'Lists the pull requests of a repository.',
+        kind: 'read',
+        params: [
+            { ...PR_REPO, description: 'The repository: a folder of a ShipWarden project, its name, or "owner/name". Without it, the current repository.' },
+            {
+                name: 'filter',
+                type: 'string',
+                enum: ['open', 'review', 'mine', 'assigned', 'closed', 'merged'],
+                description: 'The pull requests to list. The default is "open".'
+            },
+            { name: 'query', type: 'string', description: 'A search text.' }
+        ]
+    },
+    {
+        name: 'pr.get',
+        title: 'Get a pull request',
+        description: 'Returns a pull request: its state, the merge state, the review decision, the reviews, and the review threads.',
+        kind: 'read',
+        params: [PR_NUMBER, PR_REPO, WORKTREE]
+    },
+    {
+        name: 'pr.checks',
+        title: 'Get the checks of a pull request',
+        description: 'Returns the CI checks of the head commit of a pull request.',
+        kind: 'read',
+        params: [PR_NUMBER, PR_REPO, WORKTREE]
+    },
+    {
+        name: 'pr.review',
+        title: 'Review a pull request',
+        description: 'Submits a review of a pull request: approve it, request changes, or add a comment.',
+        kind: 'write',
+        params: [
+            PR_NUMBER,
+            {
+                name: 'event',
+                type: 'string',
+                required: true,
+                enum: ['approve', 'request-changes', 'comment'],
+                description: 'The result of the review.'
+            },
+            { name: 'body', type: 'string', description: 'The text of the review, in Markdown. "request-changes" and "comment" need it.' },
+            PR_REPO,
+            WORKTREE
+        ]
+    },
+    {
+        name: 'pr.merge',
+        title: 'Merge a pull request',
+        description: 'Merges a pull request.',
+        kind: 'confirm',
+        params: [
+            PR_NUMBER,
+            { name: 'method', type: 'string', enum: ['merge', 'squash', 'rebase'], description: 'The merge method. The default is "merge".' },
+            PR_REPO,
+            WORKTREE
+        ]
+    },
+    {
+        name: 'pr.update',
+        title: 'Change a pull request',
+        description: 'Changes the title, the description, the draft state, the base branch, or the state of a pull request. Give only the values to change.',
+        kind: 'write',
+        params: [
+            PR_NUMBER,
+            { name: 'title', type: 'string', description: 'The new title.' },
+            { name: 'body', type: 'string', description: 'The new description in Markdown. It replaces the full description.' },
+            { name: 'draft', type: 'boolean', description: 'True makes the pull request a draft. False marks it as ready for review.' },
+            { name: 'base', type: 'string', description: 'The new branch to merge into.' },
+            { name: 'state', type: 'string', enum: ['open', 'closed'], description: '"closed" closes the pull request. "open" opens it again.' },
+            PR_REPO,
+            WORKTREE
+        ]
+    },
+    {
+        name: 'pr.reply',
+        title: 'Reply to a review comment',
+        description: 'Adds a reply to the review thread of a comment. Get the comment IDs from pr.get.',
+        kind: 'write',
+        params: [
+            PR_NUMBER,
+            { name: 'comment', type: 'number', required: true, description: 'The "id" of a comment in the thread, from pr.get.' },
+            { name: 'body', type: 'string', required: true, description: 'The reply in Markdown.' },
+            PR_REPO,
+            WORKTREE
+        ]
+    },
+
+    /* Tasks ------------------------------------------------------------------------------------------------------------ */
+    {
+        name: 'task.connections',
+        title: 'List the task managers',
+        description: 'Lists the task manager connections with their collections. A collection is, for example, a ClickUp list or a Jira project.',
+        kind: 'read',
+        params: [{ name: 'collections', type: 'boolean', description: 'True also lists the collections of each connection.' }]
+    },
+    {
+        name: 'task.list',
+        title: 'List the tasks',
+        description: 'Lists the tasks of a collection.',
+        kind: 'read',
+        params: [
+            CONNECTION,
+            { name: 'collection', type: 'string', description: 'The ID of the collection. Without it, the selected collection of the connection.' },
+            { name: 'query', type: 'string', description: 'A search text.' },
+            { name: 'filter', type: 'string', description: 'The ID of a filter of the task manager, for example "assigned-to-me".' }
+        ]
+    },
+    {
+        name: 'task.get',
+        title: 'Get a task',
+        description: 'Shows a task with its status, its description, and its newest comments.',
+        kind: 'read',
+        params: [TASK, CONNECTION, WORKTREE]
+    },
+    {
+        name: 'task.create',
+        title: 'Create a task',
+        description: 'Creates a task in a collection of a task manager.',
+        kind: 'write',
+        params: [
+            { name: 'title', type: 'string', required: true, positional: true, description: 'The title of the task.' },
+            { name: 'description', type: 'string', description: 'The description in Markdown.' },
+            CONNECTION,
+            { name: 'collection', type: 'string', description: 'The ID of the collection. Without it, the selected collection of the connection.' },
+            { name: 'status', type: 'string', description: 'The name or the ID of the status. Without it, the first status.' },
+            { name: 'parent', type: 'string', description: 'The ID of the parent task. The new task is a subtask.' }
+        ]
+    },
+    {
+        name: 'task.update',
+        title: 'Change a task',
+        description: 'Changes the title, the description, or the status of a task. Give only the values to change.',
+        kind: 'write',
+        params: [
+            TASK,
+            { name: 'title', type: 'string', description: 'The new title.' },
+            { name: 'description', type: 'string', description: 'The new description in Markdown.' },
+            { name: 'status', type: 'string', description: 'The name or the ID of the new status.' },
+            CONNECTION,
+            WORKTREE
+        ]
+    },
+    {
+        name: 'task.status',
+        title: 'Change the status of a task',
+        description: 'Moves a task to a status. A wrong name gives the list of the statuses of the task.',
+        kind: 'write',
+        approval: 'set_task_status',
+        params: [
+            { name: 'status', type: 'string', required: true, positional: true, description: 'The name or the ID of the new status.' },
+            TASK,
+            CONNECTION,
+            WORKTREE
+        ]
+    },
+    {
+        name: 'task.comment',
+        title: 'Comment on a task',
+        description: 'Adds a comment to a task.',
+        kind: 'write',
+        params: [{ name: 'body', type: 'string', required: true, positional: true, description: 'The comment in Markdown.' }, TASK, CONNECTION, WORKTREE]
+    }
+];
+
+const BY_NAME = new Map(OPS.map(spec => [spec.name, spec]));
+const BY_TOOL = new Map(OPS.map(spec => [opToolName(spec.name), spec]));
+
+/** Returns the spec of an operation, or undefined. */
+export function findOp(name: string): OpSpec | undefined {
+    return BY_NAME.get(name);
+}
+
+/** The name of the MCP tool of an operation, for example "plan_step_add". */
+export function opToolName(name: string): string {
+    return name.replace(/\./g, '_');
+}
+
+/** Returns the operation of an MCP tool name, or undefined. Only the operations that the MCP server gives count. */
+export function opOfTool(tool: string): OpSpec | undefined {
+    const spec = BY_TOOL.get(tool);
+    return spec && spec.mcp !== false ? spec : undefined;
+}
+
+/** The approval ID of an operation. */
+export function opApproval(spec: OpSpec): string {
+    return spec.approval ?? spec.name;
+}
+
+/** The approval IDs of the "write" operations. Only these IDs go into the approval file. */
+const APPROVALS = new Map(OPS.filter(spec => spec.kind === 'write').map(spec => [opApproval(spec), spec]));
+
+/** Returns true for the approval ID of a "write" operation. */
+export function isOpApproval(id: string): boolean {
+    return APPROVALS.has(id);
+}
+
+/** The title of the operation with this approval ID, or undefined. */
+export function opApprovalTitle(id: string): string | undefined {
+    return APPROVALS.get(id)?.title ?? OPS.find(spec => opApproval(spec) === id)?.title;
+}
+
+/** The CLI flag of a param, for example "--delete-branch". */
+export function opFlag(name: string): string {
+    return `--${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
+}
+
+/** The JSON Schema of the input of an operation, for the MCP tool list. */
+export function opInputSchema(spec: OpSpec): { type: 'object'; properties: Record<string, unknown>; required?: string[]; additionalProperties: false } {
+    const properties: Record<string, unknown> = {};
+    for (const param of spec.params) {
+        const schema: Record<string, unknown> = { description: param.description };
+        switch (param.type) {
+            case 'strings':
+                schema.type = 'array';
+                schema.items = { type: 'string' };
+                break;
+            case 'json':
+                break;
+            default:
+                schema.type = param.type;
+        }
+        if (param.enum) schema.enum = [...param.enum];
+        properties[param.name] = schema;
+    }
+    const required = spec.params.filter(param => param.required).map(param => param.name);
+    return { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false };
+}
+
+/** The usage line of an operation in the CLI, for example "plan step add <plan> --title <text> [--repo <text>]". */
+export function opUsage(spec: OpSpec): string {
+    const parts = [spec.name.split('.').join(' ')];
+    for (const param of spec.params) {
+        if (param.positional) {
+            parts.push(param.required ? `<${param.name}>` : `[${param.name}]`);
+            continue;
+        }
+        const flag = opFlag(param.name);
+        const value = param.type === 'boolean' ? flag : `${flag} <${param.enum ? param.enum.join('|') : valueHint(param.type)}>`;
+        parts.push(param.required ? value : `[${value}]`);
+    }
+    return parts.join(' ');
+}
+
+function valueHint(type: OpParamType): string {
+    switch (type) {
+        case 'number':
+            return 'number';
+        case 'strings':
+            return 'text';
+        case 'json':
+            return 'json|@file';
+        default:
+            return 'text';
+    }
+}
+
+/**
+ * Checks the input of an operation. Returns the clean input, or an error message. A number or a boolean can come as a
+ * text, because a CLI flag is always a text. Unknown values give an error, so a typo does not go unseen.
+ */
+export function checkOpInput(spec: OpSpec, raw: Record<string, unknown>): { input: Record<string, unknown> } | { error: string } {
+    const input: Record<string, unknown> = {};
+    for (const key of Object.keys(raw)) {
+        if (raw[key] === undefined) continue;
+        if (!spec.params.some(param => param.name === key)) return { error: `"${spec.name}" does not take the value "${key}".` };
+    }
+    for (const param of spec.params) {
+        const value = raw[param.name];
+        if (value === undefined || value === null || value === '') {
+            if (param.required) return { error: `"${spec.name}" needs the value "${param.name}". ${param.description}` };
+            continue;
+        }
+        const checked = checkValue(param, value);
+        if ('error' in checked) return checked;
+        input[param.name] = checked.value;
+    }
+    return { input };
+}
+
+function checkValue(param: OpParam, value: unknown): { value: unknown } | { error: string } {
+    const fail = (expected: string) => ({ error: `The value of "${param.name}" must be ${expected}.` });
+    switch (param.type) {
+        case 'string': {
+            if (typeof value !== 'string' && typeof value !== 'number') return fail('a text');
+            const text = String(value);
+            if (param.enum && !param.enum.includes(text)) return fail(`one of: ${param.enum.join(', ')}`);
+            return { value: text };
+        }
+        case 'number': {
+            const number = typeof value === 'string' && value.trim() ? Number(value) : value;
+            if (typeof number !== 'number' || !Number.isFinite(number)) return fail('a number');
+            return { value: number };
+        }
+        case 'boolean':
+            if (value === true || value === 'true') return { value: true };
+            if (value === false || value === 'false') return { value: false };
+            return fail('true or false');
+        case 'strings': {
+            const list = Array.isArray(value) ? value : [value];
+            if (!list.every(item => typeof item === 'string')) return fail('a list of texts');
+            return { value: list };
+        }
+        case 'json':
+            if (typeof value !== 'string') return { value };
+            try {
+                return { value: JSON.parse(value) as unknown };
+            } catch {
+                return fail('valid JSON');
+            }
+    }
+}

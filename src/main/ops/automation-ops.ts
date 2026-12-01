@@ -1,0 +1,129 @@
+import { basename } from 'path';
+import { ACTION_TYPES, TRIGGER_TYPES, type Automation, type AutomationStatus } from '@shared/automations';
+import { DraftFailedError, draftAutomation } from '../automations/automation-drafter';
+import { CliError } from '../cli/cli-server';
+import { findRepo, type OpCall, type OpHandler } from './ops-runner';
+
+/** A short text of an automation for a person: the trigger, the actions, the repositories, and the limits. */
+export function automationText(automation: Automation): string {
+    const trigger = TRIGGER_TYPES.find(item => item.type === automation.trigger.type)?.label ?? automation.trigger.type;
+    const actions = automation.actions.map(action => ACTION_TYPES.find(item => item.type === action.type)?.label ?? action.type);
+    const lines = [`${automation.name}  (${automation.id})  [${automation.status}]`];
+    if (automation.description) lines.push(automation.description);
+    lines.push(`When: ${trigger}`, `Do: ${actions.join(', ')}`);
+    if (automation.conditions?.branchPattern) lines.push(`Branches: ${automation.conditions.branchPattern}`);
+    if (automation.binding.repos?.length) lines.push(`Repositories: ${automation.binding.repos.map(repo => basename(repo)).join(', ')}`);
+    lines.push(`Approval: ${automation.limits.approval === 'ask' ? 'each run waits for you' : 'runs start at once'}`);
+    return lines.join('\n');
+}
+
+async function automationOf(call: OpCall): Promise<Automation> {
+    const id = call.text('automation') ?? '';
+    const automation = (await call.service.automations.list()).automations.find(item => item.id === id || item.name === id);
+    if (!automation) throw new CliError('notFound', `No automation has the ID or name "${id}". Use automation.list to get the IDs.`);
+    return automation;
+}
+
+/** Saves an automation. The store checks it and gives an error with the reason for a wrong value. */
+async function save(call: OpCall, value: unknown, previousId?: string): Promise<Automation> {
+    try {
+        return await call.service.automations.save(value, previousId);
+    } catch (error) {
+        throw new CliError('badRequest', error instanceof Error ? error.message : String(error));
+    }
+}
+
+export const AUTOMATION_OPS: Record<string, OpHandler> = {
+    async 'automation.get'(call) {
+        const automation = await automationOf(call);
+        return { message: JSON.stringify(automation, null, 2), automation };
+    },
+
+    async 'automation.save'(call) {
+        const value = call.input.automation;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CliError('badRequest', 'The automation must be a JSON object.');
+        const raw = value as Record<string, unknown>;
+        const previousId = call.text('previousId');
+        const existing = (await call.service.automations.list()).automations;
+        const replaces = existing.find(item => item.id === raw.id || (previousId && item.id === previousId));
+        const name = typeof raw.name === 'string' ? raw.name : String(raw.id ?? '');
+        await call.approve(`${replaces ? 'Change' : 'Create'} the automation "${name}"`);
+        const saved = await save(call, value, previousId);
+        return {
+            message: `${replaces ? 'Changed' : 'Created'} the automation "${saved.name}" (${saved.id}). Its status is "${saved.status}".`,
+            automation: saved
+        };
+    },
+
+    async 'automation.create'(call) {
+        const description = call.text('description')?.trim() ?? '';
+        const repos = await call.repos();
+        const wanted = (call.input.repo as string[] | undefined)?.map(item => {
+            const repo = findRepo(repos, item);
+            if (!repo) throw new CliError('notFound', `No project of ShipWarden has the repository "${item}".`);
+            return repo;
+        });
+        const here = (await call.here())?.repo;
+        const requested = call.text('status') as AutomationStatus | undefined;
+        let drafted: Awaited<ReturnType<typeof draftAutomation>>;
+        try {
+            drafted = await draftAutomation(
+                call.service.automationDrafter,
+                { description, ...(wanted ? { repos: wanted } : {}), ...(here ? { currentRepo: here } : {}) },
+                call.signal
+            );
+        } catch (error) {
+            if (error instanceof DraftFailedError) throw new CliError('failed', error.message);
+            throw error;
+        }
+        const { agent, problems } = drafted;
+        const status: AutomationStatus = problems.length > 0 ? 'off' : (requested ?? 'dry-run');
+        const automation: Automation = { ...drafted.automation, status };
+        const notes = [
+            ...problems.map(problem => `Problem: ${problem}`),
+            ...(problems.length > 0 && requested && requested !== 'off' ? ['The automation is "off" until you fix the problems in the Automations view.'] : []),
+            ...(status === 'dry-run' ? ['It records what it would do, and does nothing. Turn it on with automation.status when the result is correct.'] : [])
+        ];
+        if (call.flag('draft') === true) {
+            return {
+                message: [
+                    `${agent} wrote this automation. ShipWarden did not save it.`,
+                    '',
+                    automationText(automation),
+                    ...notes,
+                    '',
+                    JSON.stringify(automation, null, 2)
+                ].join('\n'),
+                automation,
+                problems,
+                saved: false
+            };
+        }
+        const trigger = TRIGGER_TYPES.find(item => item.type === automation.trigger.type)?.label ?? automation.trigger.type;
+        const actions = automation.actions.map(action => ACTION_TYPES.find(item => item.type === action.type)?.label ?? action.type).join(', ');
+        await call.approve(`Create the automation "${automation.name}" (${status}). When: ${trigger}. Do: ${actions}.`);
+        const saved = await save(call, automation);
+        return {
+            message: [`Created the automation. ${agent} wrote it.`, '', automationText(saved), ...notes].join('\n'),
+            automation: saved,
+            problems,
+            saved: true
+        };
+    },
+
+    async 'automation.status'(call) {
+        const automation = await automationOf(call);
+        const status = call.text('status') as AutomationStatus;
+        if (automation.status === status) return { message: `The status of "${automation.name}" is "${status}" already.`, automation };
+        await call.approve(`Set the status of the automation "${automation.name}" to "${status}"`);
+        const saved = await save(call, { ...automation, status });
+        return { message: `Set the status of "${saved.name}" to "${saved.status}".`, automation: saved };
+    },
+
+    async 'automation.remove'(call) {
+        const automation = await automationOf(call);
+        await call.approve(`Delete the automation "${automation.name}"`);
+        await call.service.automations.remove(automation.id);
+        return { message: `Deleted the automation "${automation.name}". Its file is in the Trash.`, removed: automation.id };
+    }
+};

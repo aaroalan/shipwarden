@@ -1,6 +1,6 @@
 ---
 name: shipwarden
-description: Control ShipWarden from the terminal with the `shipwarden` command. Use it to list worktrees, create or remove a worktree, start an agent in a worktree, send a prompt to another agent and wait for its turn, read or move the task of a worktree, and run an automation. Use it when the user says "ShipWarden", "another worktree", "start an agent", or "run the automation".
+description: Control ShipWarden from the terminal with the `shipwarden` command. It does what the ShipWarden window does - worktrees, agents, plans and their steps, automations, pull requests (review, approve, merge), and tasks (create, change, comment). Use it when the user says "ShipWarden", "another worktree", "start an agent", "add a step to the plan", "run the automation", "approve or merge the PR", or "update the task".
 ---
 
 # ShipWarden CLI
@@ -20,23 +20,44 @@ the running app. ShipWarden must be open.
   after a prompt can end before the agent starts its turn.
 - `--wait` and `agent wait` need the state of the agent. Claude Code, Codex, Gemini CLI, and opencode report it. For
   an agent without a state, the wait ends at once.
-- Do not remove a worktree that you did not create, unless the user tells you to.
+- Do not remove a worktree, stop an agent, delete a plan or an automation, or merge a pull request unless the user
+  tells you to. ShipWarden asks the user at each of these commands.
+- An MCP agent of ShipWarden has the same actions as tools, for example `plan_step_add`. Use the tools when you have
+  them, and the CLI when you do not.
 
 ## Commands
+
+The CLI has the same actions as the ShipWarden window. Run `shipwarden help` for the full list, and
+`shipwarden <command> --help` for all values of a command. The main commands:
 
 | Command | What it does |
 |---|---|
 | `shipwarden status` | Shows the app, the current worktree, and the number of agents |
+| `shipwarden project list` | Lists the projects and their repository folders |
 | `shipwarden worktree list [--all]` | Lists the worktrees of this repository, or of all projects |
 | `shipwarden worktree create <branch> [--repo <path>] [--base <ref>] [--agent <id>] [--prompt <text>] [--wait]` | Creates a worktree. With `--prompt`, an agent starts in it and gets the prompt |
 | `shipwarden worktree remove <worktree> [--delete-branch]` | Removes a worktree. A worktree with uncommitted changes stays |
+| `shipwarden agent list [--all]` | Lists the agent sessions with their state |
 | `shipwarden agent start [--worktree <w>] [--agent <id>] [--prompt <text>] [--wait]` | Starts a new agent tab |
-| `shipwarden agent send <prompt> [--worktree <w>] [--wait] [--timeout <s>]` | Sends a prompt to the agent of a worktree. `-` reads the prompt from stdin |
+| `shipwarden agent send <prompt> [--worktree <w>] [--session <id>] [--wait] [--timeout <s>]` | Sends a prompt to an agent. `-` reads the prompt from stdin |
 | `shipwarden agent wait [--worktree <w>] [--timeout <s>]` | Waits until the agents of the worktree finish their turn |
-| `shipwarden task get [--worktree <w>]` | Shows the task of the worktree and its comments |
-| `shipwarden task status <status> [--worktree <w>]` | Moves the task to a status, for example "In review" |
-| `shipwarden automation list` | Lists the automations |
-| `shipwarden automation run <id> [--worktree <w>]` | Runs an automation now |
+| `shipwarden agent stop [session] [--worktree <w>]` | Stops an agent and closes its tab |
+| `shipwarden plan list` / `plan get <plan>` | Lists the plans, or shows one plan with its steps |
+| `shipwarden plan create <title> [--steps <json>]` | Creates a draft plan |
+| `shipwarden plan step add <plan> --title <text> [--description <text>] [--repo <repo>] [--position <n>]` | Adds a step to a plan |
+| `shipwarden plan step update <plan> <step> [--title ...]` / `step remove` / `step move --to <n>` | Changes the steps that did not start |
+| `shipwarden plan approve <plan>` / `plan run <plan>` / `plan pause` / `plan resume` | Runs a plan. A draft runs only when it is approved |
+| `shipwarden automation create "<description>"` | Creates an automation from a description in your words. It starts in dry-run |
+| `shipwarden automation list` / `get <id>` / `save --automation @file.json` / `status <id> <on\|off>` / `run <id>` | Manages the automations |
+| `shipwarden pr list` / `pr get [n]` / `pr checks [n]` | Reads the pull requests of a repository |
+| `shipwarden pr review [n] --event approve` / `pr merge [n] [--method squash]` / `pr update [n]` | Reviews, merges, or changes a pull request |
+| `shipwarden task get` / `task status <status>` / `task comment <body>` / `task update` | Reads or changes the task of the worktree, or any task with `--task <id>` |
+| `shipwarden task list` / `task create <title>` / `task connections` | Lists or creates tasks in a task manager |
+
+- A plan is an ID or a title. A step is an ID, a number (1 is the first step), or a title.
+- `pr` commands without a number use the pull request of the branch of the worktree. `--repo` is a project folder,
+  its name, or `owner/name`.
+- `-` as a value reads stdin. A JSON value can be `@<file>`. `--input @<file>` gives all values as one JSON object.
 
 ## Examples
 
@@ -50,6 +71,12 @@ Ask the agent of another worktree a question, and wait for its turn:
 
 ```sh
 shipwarden agent send "Which API does the new parser use?" --worktree feature/parser --wait
+```
+
+Add a step to a plan, with a long description from stdin:
+
+```sh
+cat step.md | shipwarden plan step add "Login plan" --title "Add the API" --repo api --description -
 ```
 
 Move the task of this worktree when the work is done:

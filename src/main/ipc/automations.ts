@@ -6,9 +6,13 @@ import { approvalMessage } from '../push/push-notifier';
 import type { Services } from '../services';
 import type { RunChange } from '../automations/automation-store';
 import { TokenCounter } from '../automations/token-counter';
+import { draftAutomation } from '../automations/automation-drafter';
 import { sendHttpRequest } from '../automations/http-request';
 import { showOpenDialog } from './dialogs';
 import { onlyStrings, optionalString } from './args';
+
+/** The longest description for "Describe it…". */
+const MAX_DRAFT_TEXT = 4000;
 
 /** An import file larger than this is not an automation. */
 const MAX_IMPORT_BYTES = 256 * 1024;
@@ -19,8 +23,9 @@ export function registerAutomationIpc({
     window,
     networkReady,
     engineOwnership,
-    push
-}: Pick<Services, 'automations' | 'window' | 'networkReady' | 'engineOwnership' | 'push'>): void {
+    push,
+    automationDrafter
+}: Pick<Services, 'automations' | 'window' | 'networkReady' | 'engineOwnership' | 'push' | 'automationDrafter'>): void {
     ipcMain.handle(IpcChannels.automationsList, () => automations.list());
     ipcMain.handle(IpcChannels.automationsSave, (_event, automation: unknown, previousId: unknown) => automations.save(automation, optionalString(previousId)));
     ipcMain.handle(IpcChannels.automationsRemove, (_event, id: unknown) => automations.remove(String(id)));
@@ -85,6 +90,23 @@ export function registerAutomationIpc({
     ipcMain.handle(IpcChannels.automationsClearHistory, () => automations.clearHistory());
     ipcMain.handle(IpcChannels.automationsHttp, (_event, request: unknown) => sendHttpRequest(request, networkReady));
     ipcMain.handle(IpcChannels.automationsEngineOwned, () => engineOwnership.owns);
+    // "Describe it…" in the Automations view. The page saves the draft only after the user reads it in the editor.
+    const drafts = new Map<string, AbortController>();
+    ipcMain.handle(IpcChannels.automationsDraft, async (_event, id: unknown, description: unknown) => {
+        const key = String(id);
+        const controller = new AbortController();
+        drafts.get(key)?.abort();
+        drafts.set(key, controller);
+        try {
+            return await draftAutomation(automationDrafter, { description: String(description ?? '').slice(0, MAX_DRAFT_TEXT) }, controller.signal);
+        } finally {
+            if (drafts.get(key) === controller) drafts.delete(key);
+        }
+    });
+    ipcMain.handle(IpcChannels.automationsCancelDraft, (_event, id: unknown) => {
+        drafts.get(String(id))?.abort();
+        drafts.delete(String(id));
+    });
     void automations
         .watch(() => window.send(IpcChannels.automationsChanged))
         .catch(error => console.warn(`[automations] The automations folder is not watched: ${error instanceof Error ? error.message : String(error)}`));

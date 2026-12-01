@@ -48,6 +48,17 @@ describe('McpApprovalGate', () => {
         expect(ask).toHaveBeenCalledTimes(3);
     });
 
+    it('asks at each call of a "once" approval and does not remember it', async () => {
+        const approvals = store();
+        const ask = vi.fn(async () => true);
+        const gate = new McpApprovalGate({ store: approvals, ask });
+        const merge: ApprovalRequest = { worktree: '/w/a', tool: 'pr.merge', summary: 'Merge #7', once: true };
+        await Promise.all([gate.approve(merge), gate.approve(merge)]);
+        await gate.approve(merge);
+        expect(ask).toHaveBeenCalledTimes(3);
+        expect(await approvals.list()).toEqual({});
+    });
+
     it('rejects a denial and does not remember it', async () => {
         const approvals = store();
         const ask = vi.fn(async () => false);

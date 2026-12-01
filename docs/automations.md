@@ -52,6 +52,38 @@ The run history is in `automation-runs.json` in the app data folder. An export n
 
 An export has `kind` and no `status` or `binding`.
 
+## Create from a description
+
+You can describe an automation in your words, and an agent writes it.
+
+- **In the Automations view:** select **New automation › Describe it…**, type the description, and select **Write
+  automation** (or press ⌘↩). The automation opens in the editor. ShipWarden saves it only when you select **Save**.
+  **Cancel** in the editor goes back to the description, so you can change it and try again.
+- **In a terminal or an agent:** `shipwarden automation create "<description>"` and the MCP tool `automation_create`
+  write the automation and save it after your approval.
+
+For example:
+
+```sh
+shipwarden automation create "Each weekday at 9:00, start an agent that reviews the open pull requests of api"
+```
+
+1. The agent of the current repository (else the default agent of Settings › Agents) runs in print mode. It cannot
+   change files. It gets the description, this document, the repository folders of the projects, the task managers,
+   and the IDs that exist.
+2. The agent answers with the JSON of one automation. ShipWarden checks it as the editor does. When the JSON is not
+   valid, the agent gets the error and tries one more time.
+3. The view opens the automation in the editor. The CLI and the MCP tool ask for your approval, and save it. A taken ID
+   gets a number, for example `fix-ci-2`.
+
+- The new automation starts in "Dry run": it records what it would do, and does nothing. Read it in the Automations
+  view, then turn it on. In the CLI, `--status on` saves it "On" at once.
+- An automation with a problem, for example a missing collection, a missing secret, or a repository that is not in a
+  project, is saved "Off". The result lists the problems.
+- In the CLI, `--repo <repo>` sets the repositories. Give it more than once for more repositories.
+- In the CLI, `--draft` shows the automation and its JSON, and does not save it.
+- The agent does not write secret values. An HTTP request uses `{{secret.NAME}}`. Set the value in the editor.
+
 ## Triggers
 
 | Type | Occurs when | Fields |

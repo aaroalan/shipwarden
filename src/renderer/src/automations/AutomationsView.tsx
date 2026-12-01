@@ -62,6 +62,7 @@ import { SettingsRow } from '../components/settings-ui';
 import { radioGroupKeys } from '../components/keyboard';
 import { useUsage } from '../usage-query';
 import { errorText } from '../util';
+import { AutomationDescribe } from './AutomationDescribe';
 import { AutomationEditor, STATUS_OPTIONS } from './AutomationEditor';
 import { LimitField } from './LimitField';
 import { patchRunState, removeAutomation, saveAutomation, useAutomationList, useAutomationRuns } from './automation-queries';
@@ -101,6 +102,8 @@ interface Editing {
     automation: Automation;
     previousId?: string;
     imported?: boolean;
+    /** The automation of "Describe it…": the agent that wrote it, and the problems of its binding. */
+    drafted?: { agent: string; problems: string[] };
 }
 
 /** Returns the template with an ID. Other IDs, for example "blank", give the empty automation. */
@@ -151,6 +154,10 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
     const [query, setQuery] = useState('');
     const [showSettings, setShowSettings] = useState(false);
     const [notice, setNotice] = useState<string>();
+    /** True while the "Describe it…" card shows. */
+    const [describing, setDescribing] = useState(false);
+    /** The text of "Describe it…". It stays when the user goes back from the editor, so a change is quick. */
+    const [description, setDescription] = useState('');
     const automationSettings = settings.automations;
     const ids = list.automations.map(item => item.id);
 
@@ -160,6 +167,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                 initial={editing.automation}
                 previousId={editing.previousId}
                 imported={editing.imported}
+                drafted={editing.drafted}
                 repos={repos}
                 repoLabel={repoLabel}
                 agents={settings.agents}
@@ -171,6 +179,8 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                     }
                     await saveAutomation(automation, previousId);
                     setEditing(undefined);
+                    setDescribing(false);
+                    setDescription('');
                     setNotice(editing.imported ? `Imported "${automation.name}". It is off. Turn it on when you are ready.` : undefined);
                 }}
             />
@@ -189,10 +199,19 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
 
     const newMenu = async (anchor: Element) => {
         const choice = await showContextMenu(
-            [{ id: 'blank', label: 'Empty automation' }, ...AUTOMATION_TEMPLATES.map(template => ({ id: template.id, label: template.name }))],
+            [
+                { id: 'describe', label: 'Describe it…' },
+                { type: 'separator' },
+                { id: 'blank', label: 'Empty automation' },
+                ...AUTOMATION_TEMPLATES.map(template => ({ id: template.id, label: template.name }))
+            ],
             anchor
         );
         if (!choice) return;
+        if (choice === 'describe') {
+            setDescribing(true);
+            return;
+        }
         setEditing({ automation: automationFromTemplate(templateOf(choice), ids) });
     };
 
@@ -344,6 +363,17 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                         </div>
                     </header>
 
+                    {describing && (
+                        <AutomationDescribe
+                            text={description}
+                            onText={setDescription}
+                            onClose={() => {
+                                setDescribing(false);
+                                setDescription('');
+                            }}
+                            onDrafted={({ agent, automation, problems }) => setEditing({ automation, drafted: { agent, problems } })}
+                        />
+                    )}
                     <InlineTip id="automations" />
                     {error && <div className="form-error">{error}</div>}
                     {notice && <div className="automation-notice">{notice}</div>}
@@ -494,7 +524,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                         )}
                         {list.automations.length === 0 ? (
                             <EmptyState icon={Zap} title="No automations yet" size="compact">
-                                Select "New automation" to start from a template.
+                                Select "New automation" to start from a template, or to describe it in your words.
                             </EmptyState>
                         ) : shown.length === 0 ? (
                             <p className="automations-none">No automations match the filter.</p>

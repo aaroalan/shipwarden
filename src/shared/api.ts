@@ -80,6 +80,7 @@ import type { KeybindingChange, KeybindingsState } from './keybindings';
 import type { DictationUpdate } from './dictation';
 import type { DocumentConversion } from './documents';
 import type { HttpResponse } from './automation-templates';
+import type { AutomationDraftResult } from './automation-draft';
 import type { Plan, PlanExploreRequest, PlanExploreResult } from './plans';
 import type { GroupReviewAnswer, GroupReviewRequest, PrGroup } from './pr-groups';
 
@@ -634,6 +635,13 @@ export interface ShipWardenApi {
          * Settings › Network. The answer keeps at most 1 MB of the body. Throws an error when no answer comes.
          */
         http(request: { method: HttpMethod; url: string; headers: Record<string, string>; body?: string; timeoutSeconds?: number }): Promise<HttpResponse>;
+        /**
+         * Asks the agent to write an automation from a description in natural language. ShipWarden does not save it.
+         * `id` is for `cancelDraft`. Throws an error with a message when the agent does not write a valid automation.
+         */
+        draft(id: string, description: string): Promise<AutomationDraftResult>;
+        /** Stops the agent of a draft. The draft then fails. */
+        cancelDraft(id: string): Promise<void>;
         /** Called when a file in the automations folder changes, also from another app. */
         onChanged(listener: () => void): () => void;
         /**
@@ -1134,6 +1142,8 @@ export const IpcChannels = {
     automationsHttp: 'automations:http',
     automationsChanged: 'automations:changed',
     automationsEngineOwned: 'automations:engineOwned',
+    automationsDraft: 'automations:draft',
+    automationsCancelDraft: 'automations:cancelDraft',
     automationsEngineChanged: 'automations:engineChanged',
     automationsAnswerRun: 'automations:answerRun',
     promptsList: 'prompts:list',

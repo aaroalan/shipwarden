@@ -32,6 +32,7 @@ This document is a draft. We change it when we make decisions.
 | 2026-11-23 | Document attachments in the chat view are converted in the main process (`main/documents`). Word, RTF, ODT, and HTML go through `textutil`. A PDF goes through a JXA script with PDFKit (`osascript -l JavaScript`): the text of each page, or PNG images of the first 5 pages when the PDF has no text layer. An .xlsx file goes through a small zip and XML reader with `zlib`. The text goes to a file in `<app data>/attachments`, and the prompt gives the agent its path. | `textutil`, `osascript`, and PDFKit are on each Mac, so the feature needs no native helper, no Swift compiler, and no npm package. A long document in the terminal is slow and fills the prompt of the agent. A file path keeps the prompt short, and the agent reads only what it needs. See `docs/document-attachments.md`. |
 | 2026-11-23 | Dictation uses a small Swift helper (`native/dictation`) with `SFSpeechRecognizer`, `requiresOnDeviceRecognition`, and `AVAudioEngine`. The main process reads its JSON lines on stdout and writes `stop` or `cancel` to its stdin. electron-builder builds it with `swiftc` before it packs the app and ships it in `Contents/Resources/native`. The text goes to the chat field, or to the agent terminal as a bracketed paste without Enter. | The Web Speech API of Chromium sends the audio to Google and needs a Google key. A helper process needs no native Node module, and macOS gives its permission requests to the app. Without Enter, the user can check the text before the agent gets it. See `docs/dictation.md`. |
 | 2026-11-25 | A project can have a folder without git. `GitWorktreeService.list` gives one worktree for it: the folder itself, with `noGit`. The page hides the git features for it: new worktrees, the commit graph, the branches, and the right panel tabs other than Files and Processes. The file list walks the folder, and the search uses `git grep --no-index`. Both skip `node_modules`. | One worktree lets the terminals, the agents, the file explorer, and the editor work with no other change. Git cannot read a `.gitignore` file outside a repository, so a fixed list of skipped folders keeps the file list short. When the user runs `git init` in the folder, the next list gives the real worktrees. |
+| 2026-12-01 | Each action of the CLI and the MCP server is an operation: one spec in `src/shared/ops.ts` and one handler in `src/main/ops`. The CLI makes its commands from the specs, and the MCP server makes its tools from them. Each UI action gets an operation in the same change (see `CLAUDE.md`). An operation uses the same code as the UI: shared pure functions, or the page bridge for page state. | The user wants to do each action of the window from a terminal or an agent. One list keeps the CLI and the MCP server equal, and a test keeps the list, the handlers, and the docs equal. The page owns the plan runner and the agent tabs, so the page bridge keeps one code path, and a plan edit does not overwrite a change of the runner. |
 
 ## The old name (Yardmaster)
 
@@ -944,6 +945,45 @@ The user guide and the file format are in [automations.md](automations.md).
   choice, and the "Tell the agent about the rewind" choice (off by default). The main process sends the note to the
   agent terminal as a bracketed paste.
 
+### Operations (CLI and MCP parity)
+
+The CLI commands and the app tools of the MCP server come from one list, so they always match. The rules for a change
+are in `CLAUDE.md` ("CLI and MCP parity").
+
+- **Specs.** `OPS` (`src/shared/ops.ts`) has one `OpSpec` for each operation: the name (`plan.step.add`), the title,
+  the description, the params (type, required, positional, enum), and the kind (`read`, `write`, or `confirm`). The CLI
+  words are the parts of the name. The MCP tool name has `_` in place of `.`. `checkOpInput` checks the input for both,
+  and converts the texts of the CLI flags to numbers, booleans, and JSON. `mcp: false` keeps an operation out of the
+  MCP tools when an older tool does the same (`status` and `worktree.list`).
+- **Runner.** `OpsRunner` (`src/main/ops/ops-runner.ts`) checks the input and calls the handler with an `OpCall`. The
+  call selects the current worktree (the worktree of the agent token, else the working folder of the CLI), asks for the
+  approval, and sends page requests. `OP_HANDLERS` (`src/main/ops/index.ts`) has the handlers of each area:
+  `core-ops.ts` (status, projects, worktrees, agents, and the automation runs), `plan-ops.ts`, `automation-ops.ts`,
+  `pr-ops.ts`, and `task-ops.ts`. `OpsService` gives the services. `services.ts` gives the real ones.
+- **CLI.** `CliActions` sends each request to the runner. `parseArgs` (`src/cli/args.ts`) makes the commands, the
+  flags, and the help from `OPS`. `resolveArgs` (`src/cli/input.ts`) reads `-` (stdin), `@<file>` (JSON values), and
+  `--input`. The protocol stays 1: the command of a request is the operation name, and the first CLI commands have the
+  same names and values.
+- **MCP.** `McpTools.setOps` adds `OP_TOOL_DEFINITIONS` to the tool list. A call goes to the runner with the worktree of
+  the token as the caller. The result is `{ message, ...data }` as JSON.
+- **Approvals.** A `write` operation uses the gate of the MCP server with the approval ID of the spec (the name, or the
+  old ID of a first CLI command, for example `cli_agent_send`). The key is the worktree of the agent, else the target
+  of the operation, else the current worktree, else the home folder. A `confirm` operation sends `once: true`, so the
+  gate asks at each call and saves nothing. The dialog text comes from `source` (`cli` or `agent`).
+- **Page.** Plans, agent stops, worktrees, and automation runs go to the page (`CliPageRequest`). The page applies a
+  plan edit with `applyPlanEdit` (`src/shared/plan-edits.ts`) in the queue of plan saves (`updatePlan`), and it calls
+  `planRunner` for run, pause, resume, continue, done, and skip. The main process applies the edit to the saved plan
+  first, so a wrong edit fails before the approval.
+- **Caches.** A review and a merge send `mcp:pullRequestChanged` (`reviewed`, `merged`). A task change sends
+  `tasks:taskChanged`. An automation change writes the file, and the folder watch tells the page.
+- **Automations from a description.** `draftAutomation` (`src/main/automations/automation-drafter.ts`) runs the agent
+  of the repository in print mode in an empty temporary folder. The prompt (`automationDraftPrompt`,
+  `src/shared/automation-draft.ts`) has `docs/automations.md` (bundled with `?raw`), the repositories, the task
+  managers, and the taken IDs. `normalizeAutomation` checks the answer, and the agent gets the error for one more try.
+  The operation `automation.create` and "Describe it…" of the Automations view (`automations:draft`) use it.
+- **Tests.** `src/main/ops/ops.test.ts` fails when a spec has no handler, or a handler has no spec.
+  `src/shared/ops.test.ts` fails when an operation is not in `docs/cli.md` and `docs/mcp-server.md`.
+
 ### MCP server
 
 - **Server.** `src/main/mcp/server.ts` runs the MCP Streamable HTTP transport on 127.0.0.1, at `/mcp`. It takes one
@@ -966,7 +1006,8 @@ The user guide and the file format are in [automations.md](automations.md).
   Codex and opencode get no file. `terminals:create` puts the token in `SHIPWARDEN_MCP_TOKEN` of the tab, so the token
   is not in the command line. A token ends when its terminal exits, or after 30 days. The config file goes away with
   the token. No token or a wrong token gets 401.
-- **Tools.** `tools.ts` has the 16 tools and uses a `McpToolService` interface. `services.ts` gives the real
+- **Tools.** `tools.ts` has the tools of the worktree of the agent and uses a `McpToolService` interface. The app tools
+  come from the operations (see [Operations](#operations-cli-and-mcp-parity)). `services.ts` gives the real
   services: the phone snapshot (`RemoteSnapshotBuilder`) for `list_worktrees`, `GitChangesService.worktreeFiles` and
   `findOverlaps` for `get_overlaps`, `AskAgentRunner` for `ask_agent`, and the task plugins for `get_task` and
   `set_task_status`. After `set_task_status`, the main process sends `tasks:taskChanged`, and the page patches its
@@ -1023,19 +1064,20 @@ The user guide is in [cli.md](cli.md).
   `SHIPWARDEN_CLI_CONFIG` selects another file. Each connection carries one request line (`CliRequest`: protocol,
   token, command, values, and the working folder) and one answer line (`CliResponse`). The server checks the token with
   `timingSafeEqual` before all other values. A closed connection aborts the command, for example a wait.
-- **Commands.** `CliActions` (`cli-actions.ts`) resolves the worktree from `--worktree` (`findWorktree` of the MCP tools)
-  or from the working folder (`worktreeAt`). It reads the worktrees from the phone snapshot, as `list_worktrees` does.
-  `task get` and `task status` call the MCP tools `get_task` and `set_task_status` (`McpHost.tools`).
-  `agent wait` and `--wait` poll the terminal sessions each second (`waitForAgent`). After a prompt, an idle agent
-  counts as busy until it changes its state, or for 15 seconds.
-- **Approvals.** The write commands (`CLI_WRITE_ACTIONS` in `src/shared/mcp.ts`) go through `McpHost.approve`, the same
-  gate and the same `mcp-approvals.json` as the MCP write tools. The dialog tells that a command asks, not an agent.
-  The key is the target worktree, the repository for `worktree create`, or the repository of a schedule.
+- **Commands.** Each command is an operation (see [Operations](#operations-cli-and-mcp-parity)). `CliActions`
+  (`cli-actions.ts`) sends the request to `OpsRunner` with the working folder. The runner resolves the worktree from
+  `--worktree` (`findWorktree` of the MCP tools) or from the working folder (`worktreeAt`). It reads the worktrees from
+  the phone snapshot, as `list_worktrees` does. `agent wait` and `--wait` poll the terminal sessions each second
+  (`waitForAgent`). After a prompt, an idle agent counts as busy until it changes its state, or for 15 seconds.
+- **Approvals.** The write commands go through `McpHost.approve`, the same gate and the same `mcp-approvals.json` as
+  the MCP write tools. The dialog tells that a command asks, not an agent. The first commands keep their IDs
+  (`CLI_WRITE_ACTIONS` in `src/shared/mcp.ts`), so old approvals stay valid.
 - **Page.** `CliPageBridge` (`page-bridge.ts`) sends `cli:pageRequest` to the window that had the focus last and waits
   for `cli:pageAnswer`, at most 5 minutes. Without a window, the command fails with exit code 4. `useCliBridge`
-  (`src/renderer/src/app/use-cli-bridge.ts`) runs the request with the functions of the automations: `promptAgent`
-  (with `newSession` for `agent start`), `prepareWorktree`, `refreshWorktrees`, `removeWorktreeQuietly`, and
-  `automationEngine.runNow`. So the sidebar, the tabs, and the caches change as for a click.
+  (`src/renderer/src/app/use-cli-bridge.ts`) runs the request with the functions of the UI: `promptAgent` (with
+  `newSession` for `agent start`), `prepareWorktree`, `refreshWorktrees`, `removeWorktreeQuietly`, `closeSession`,
+  `automationEngine.runNow`, the plan queries (`createPlan`, `updatePlan`, `removePlan`), and `planRunner`. So the
+  sidebar, the tabs, and the caches change as for a click.
 - **Link.** `CliInstaller` (`cli-install.ts`) adds a symbolic link to the launcher in `/usr/local/bin`, else in
   `~/.local/bin`. It replaces only a link that goes to a `bin/shipwarden` file, and it removes only its own link. The
   page reads the state with `cli:installState` and patches its cache after `cli:install` and `cli:remove`.
