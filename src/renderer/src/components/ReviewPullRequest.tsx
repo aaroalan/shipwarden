@@ -428,10 +428,9 @@ export function ReviewPullRequest({
     }, [checkoutRoot]);
 
     const prNumber = pr?.number;
-    // biome-ignore lint/correctness/useExhaustiveDependencies: A new head commit loads the file list again.
     useEffect(() => {
         if (prNumber !== undefined) {
-            reviewStore.loadFiles(repo, prNumber).catch(err => setFileError(errorText(err)));
+            reviewStore.loadFiles(repo, prNumber, false, pr?.headRefOid).catch(err => setFileError(errorText(err)));
         }
     }, [repo, prNumber, pr?.headRefOid]);
 

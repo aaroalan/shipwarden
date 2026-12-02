@@ -149,10 +149,9 @@ export function PullRequestPanel({
     useEffect(() => setEditing(!!pr && hasDescriptionDraft(pr)), [pr?.number, pr?.url]);
 
     const prNumber = pr?.number;
-    // biome-ignore lint/correctness/useExhaustiveDependencies: A new head commit loads the file list again.
     useEffect(() => {
         if (prNumber !== undefined) {
-            reviewStore.loadFiles(target, prNumber).catch(err => setFilesError(errorText(err)));
+            reviewStore.loadFiles(target, prNumber, false, pr?.headRefOid).catch(err => setFilesError(errorText(err)));
         }
     }, [target, prNumber, pr?.headRefOid]);
 

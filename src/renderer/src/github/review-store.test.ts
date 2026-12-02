@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PendingComment, PullRequestFile } from '@shared/github';
 import { queryClient } from '../query-client';
 import { hasAgentReview, reviewKeys, reviewStore, withViewed, withoutAgentReview } from './review-store';
@@ -85,5 +85,25 @@ describe('reviewStore agent review', () => {
         reviewStore.finishReview(REPO, 5);
         expect(reviewStore.get(REPO, 5)).toEqual({ pending: [], body: '', agentReview: undefined });
         expect(hasAgentReview(reviewStore.get(REPO, 5))).toBe(false);
+    });
+});
+
+describe('reviewStore.loadFiles', () => {
+    it('loads the files again for a new head commit, also when the cached files are fresh', async () => {
+        const responses = [[{ path: 'old.ts' }], [{ path: 'new.ts' }]];
+        let calls = 0;
+        const files = vi.fn(async () => responses[calls++]);
+        vi.stubGlobal('window', { shipwarden: { github: { files } } });
+        try {
+            expect(await reviewStore.loadFiles(REPO, 6, false, 'sha1')).toEqual([{ path: 'old.ts' }]);
+            // The same head commit uses the fresh cache.
+            expect(await reviewStore.loadFiles(REPO, 6, false, 'sha1')).toEqual([{ path: 'old.ts' }]);
+            expect(files).toHaveBeenCalledTimes(1);
+            expect(await reviewStore.loadFiles(REPO, 6, false, 'sha2')).toEqual([{ path: 'new.ts' }]);
+            expect(files).toHaveBeenCalledTimes(2);
+            expect(queryClient.getQueryData(reviewKeys.files(REPO, 6))).toEqual([{ path: 'new.ts' }]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });
