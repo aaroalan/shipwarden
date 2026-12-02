@@ -49,7 +49,7 @@ The CLI has the same actions as the ShipWarden window. Run `shipwarden help` for
 | `shipwarden plan approve <plan>` / `plan run <plan>` / `plan pause` / `plan resume` | Runs a plan. A draft runs only when it is approved |
 | `shipwarden automation create "<description>"` | Creates an automation from a description in your words. It starts in dry-run |
 | `shipwarden automation list` / `get <id>` / `save --automation @file.json` / `status <id> <on\|off>` / `run <id>` | Manages the automations |
-| `shipwarden pr list` / `pr get [n]` / `pr checks [n]` | Reads the pull requests of a repository |
+| `shipwarden pr list` / `pr get [n]` / `pr checks [n]` / `pr stack [n]` | Reads the pull requests of a repository, and the stack of a pull request |
 | `shipwarden pr review [n] --event approve` / `pr merge [n] [--method squash]` / `pr update [n]` | Reviews, merges, or changes a pull request |
 | `shipwarden task get` / `task status <status>` / `task comment <body>` / `task update` | Reads or changes the task of the worktree, or any task with `--task <id>` |
 | `shipwarden task list` / `task create <title>` / `task connections` | Lists or creates tasks in a task manager |

@@ -14,6 +14,7 @@ import {
     type ReviewEvent
 } from '@shared/github';
 import { reviewEventsAfter } from '@shared/gitlab';
+import type { PullRequestStack } from '@shared/pr-stack';
 import type { RepoPullRequests } from '@shared/review-queue';
 import { applyMetaChanges } from '../components/pr-meta-changes';
 import { keyRoots } from '../query-client';
@@ -283,6 +284,17 @@ const DETAIL_ROOTS = [keyRoots.pullRequest, keyRoots.branchStatus];
 /** The roots of the queries that show a pull request in a list. The branch summaries have their own function. */
 const LIST_ROOTS = [keyRoots.repoPullRequests, keyRoots.dashboard];
 
+/** Copies the changed fields of a pull request into its entry of a stack. Other entries stay the same. */
+export function patchStack(stack: PullRequestStack, next: PullRequest): PullRequestStack {
+    if (!stack.items.some(item => item.url === next.url)) return stack;
+    return {
+        ...stack,
+        items: stack.items.map(item =>
+            item.url === next.url ? { ...item, title: next.title, state: next.state, isDraft: next.isDraft, baseRefName: next.baseRefName } : item
+        )
+    };
+}
+
 /** Returns the newest cached copy of a pull request, or undefined when no query has it. */
 export function cachedPullRequest(client: QueryClient, url: string): PullRequest | undefined {
     let newest: { pr: PullRequest; at: number } | undefined;
@@ -306,6 +318,7 @@ export function writePullRequest(client: QueryClient, base: PullRequest, change:
     for (const queryKey of [...DETAIL_ROOTS, ...LIST_ROOTS]) {
         client.setQueriesData({ queryKey }, (data: unknown) => (data === undefined ? undefined : patchCachedData(data, next, review)));
     }
+    client.setQueriesData({ queryKey: keyRoots.pullRequestStack }, (data: PullRequestStack | null | undefined) => (data ? patchStack(data, next) : data));
     client.setQueriesData({ queryKey: keyRoots.branchSummaries }, (data: Record<string, BranchSummary> | undefined) =>
         data === undefined ? undefined : patchBranchSummaries(data, next)
     );

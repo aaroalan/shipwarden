@@ -11463,7 +11463,7 @@ button.wg-job:hover {
 
 .link-task-note {
     flex: none;
-    max-width: 160px;
+    max-width: 240px;
     overflow: hidden;
     color: var(--muted);
     font-size: 12px;
@@ -19324,4 +19324,178 @@ body.resizing-rows * {
 .checks-graphs:empty,
 .pr-checks-graphs:empty {
     display: none;
+}
+
+/* The stack of a pull request on its page: the pull requests below and above it, the top first. */
+.pr-stack {
+    margin-top: 12px;
+}
+
+.pr-stack-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/*
+ * A row of the stack. The number and the title open the pull request. The branch chips are on a second line under the
+ * title. The state is at the right.
+ */
+.pr-stack-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 44px;
+    padding: 8px 12px 8px 20px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text);
+}
+
+.pr-stack-row.current {
+    background: var(--accent-soft-bg);
+}
+
+.pr-stack-row:not(.current):hover {
+    background: var(--hover);
+}
+
+.pr-stack-open.current {
+    cursor: default;
+}
+
+/* The title line and the branch line. */
+.pr-stack-main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.pr-stack-open {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.pr-stack-open:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.pr-stack-number {
+    flex: none;
+    width: 56px;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.pr-stack-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pr-stack-row.current .pr-stack-title {
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+/* The head branch and the base branch of a stack entry. */
+.pr-stack-branches {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    padding-left: 72px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+/*
+ * A branch chip. The copy button sits over the right end of the name, so it takes no space. It shows on hover of the
+ * chip or on keyboard focus, and the end of the name fades out under it. The fade is a mask on the text, so it works
+ * on each background of the row.
+ */
+.pr-stack-branch.chip {
+    position: relative;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 240px;
+}
+
+.pr-stack-branch-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pr-stack-branch:hover .pr-stack-branch-name,
+.pr-stack-branch:focus-within .pr-stack-branch-name {
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent calc(100% - 12px));
+}
+
+.pr-stack-branch .icon-button.pr-stack-branch-copy {
+    position: absolute;
+    top: 50%;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    transform: translateY(-50%);
+}
+
+.pr-stack-branch:hover .pr-stack-branch-copy,
+.pr-stack-branch:focus-within .pr-stack-branch-copy {
+    opacity: 1;
+}
+
+.pr-stack-arrow {
+    flex: none;
+    color: var(--muted);
+}
+
+.pr-stack-meta {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+}
+
+.pr-stack-heading {
+    margin: 0;
+    font: inherit;
+}
+
+/* The header of the stack card opens and closes the list. */
+.pr-stack-toggle {
+    width: 100%;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.pr-stack-toggle:hover {
+    background: var(--hover);
+}
+
+.pr-stack-toggle:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
 }

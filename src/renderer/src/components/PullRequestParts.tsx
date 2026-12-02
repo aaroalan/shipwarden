@@ -33,7 +33,7 @@ import { Button, Card, Chip, Combobox, Count, SkeletonRows } from './ui';
 const ICON = { size: 12, strokeWidth: 1.8 };
 
 /** The state of a pull request as a chip. A merged pull request uses purple, the same as on GitHub. Purple is only for pull request states. */
-export function StateBadge({ pr }: { pr: PullRequest }) {
+export function StateBadge({ pr }: { pr: Pick<PullRequest, 'state' | 'isDraft'> }) {
     if (pr.state === 'MERGED')
         return (
             <Chip tone="review" icon={<GitMerge {...ICON} />}>

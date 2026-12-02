@@ -23,6 +23,7 @@ import type {
     Workflow
 } from '@shared/github';
 import type { WorkflowRun } from '@shared/pipelines';
+import { walkStack, type PullRequestStack, type StackPullRequest, type StackStep } from '@shared/pr-stack';
 import type { WorkflowJobSpec } from '@shared/workflow-graph';
 import { GitHubError } from './github/github-client';
 import type { GitHubService } from './github/github-service';
@@ -63,6 +64,11 @@ export interface SourceHost {
     pullRequestCandidates(target: RepoTarget): Promise<PullRequestCandidates>;
     /** The issues and the pull requests that match a "#" reference in a comment. A host without this feature returns an empty list. */
     issueReferences(target: RepoTarget, query: string): Promise<IssueReference[]>;
+    /**
+     * Returns the pull request whose head branch is `down`, and the open pull requests whose base branch is `up`, for
+     * the stack of a pull request. Only a host with stacks has this method. Null skips that side.
+     */
+    stackStep?(target: RepoTarget, down: string | null, up: string | null): Promise<StackStep>;
     /** The issue or the pull request with the number. A host without this feature returns null. */
     issueReference(target: RepoTarget, number: number): Promise<IssueReference | null>;
     checks(target: RepoTarget, sha: string): Promise<CheckRun[]>;
@@ -197,6 +203,9 @@ export class GitHubHost implements SourceHost {
     async workflowRun(target: RepoTarget, runId: number) {
         return this.github.workflowRun(await this.repoOf(target), runId);
     }
+    async stackStep(target: RepoTarget, down: string | null, up: string | null) {
+        return this.github.stackStep(await this.repoOf(target), down, up);
+    }
     async workflowJobs(target: RepoTarget, path: string, sha: string) {
         return this.github.workflowJobs(await this.repoOf(target), path, sha);
     }
@@ -212,4 +221,13 @@ export class GitHubHost implements SourceHost {
     async postScreenshots(target: RepoTarget, number: number, files: UploadFile[], body: (urls: string[]) => string) {
         return this.github.postScreenshots(await this.repoOf(target), number, files, body);
     }
+}
+
+/**
+ * Returns the stack of a pull request: the pull requests below and above it, the bottom first. A host without stacks
+ * returns null. The page and the operation `pr.stack` both use this function.
+ */
+export async function pullRequestStack(host: SourceHost, target: RepoTarget, current: StackPullRequest): Promise<PullRequestStack | null> {
+    const step = host.stackStep?.bind(host);
+    return step ? walkStack(current, (down, up) => step(target, down, up)) : null;
 }

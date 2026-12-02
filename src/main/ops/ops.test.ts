@@ -112,6 +112,11 @@ function setup(options: SetupOptions = {}) {
                 return pullRequest;
             },
             checks: async () => [],
+            stack: async (_target, current) => ({
+                items: [{ ...current, number: 6, title: 'Base', headRefName: current.baseRefName, baseRefName: 'main' }, current],
+                current: current.number,
+                others: 0
+            }),
             review: async (_target, number, _sha, event) => void prCalls.push(`review #${number} ${event}`),
             merge: async (_target, number, sha, method) => void prCalls.push(`merge #${number} ${sha} ${method}`),
             change: async () => undefined,
@@ -449,6 +454,14 @@ describe('the pull request operations', () => {
         expect(prCalls).toEqual(['get o/web #12', 'merge #7 abc squash']);
         expect(approvals[0]).toMatchObject({ tool: 'pr.merge', once: true });
         expect(changes[0]).toMatchObject({ kind: 'merged', repo: { owner: 'o', name: 'web' } });
+    });
+
+    it('returns the stack of a pull request', async () => {
+        const { run } = setup();
+        const result = await run('pr.stack');
+        expect(result.message).toContain('Stack of 2 pull requests, the top first:');
+        expect(result.message).toContain('→ #7');
+        expect(result.current).toBe(7);
     });
 
     it('needs a number outside a worktree with a pull request', async () => {

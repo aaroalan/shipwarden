@@ -38,6 +38,7 @@ import type {
     ReviewEvent,
     Workflow
 } from './github';
+import type { PullRequestStack, StackPullRequest } from './pr-stack';
 import type { ReviewProviderChange, ReviewProviderInfo, ReviewProviderKind, ReviewTokenSource } from './review-providers';
 import type { LspInstallState, LspMissingServer, LspServerInfo, LspServerMessage } from './lsp';
 import type { ConnectionChange, ConnectionInfo, PluginInfo, Task, TaskLink, TaskScope, TaskSource } from './tasks';
@@ -430,6 +431,11 @@ export interface ShipWardenApi {
         issueReferences(target: RepoTarget, query: string): Promise<IssueReference[]>;
         /** The issue or the pull request with the number, or null when the repository has no item with the number. */
         issueReference(target: RepoTarget, number: number): Promise<IssueReference | null>;
+        /**
+         * The stack of a pull request: the pull requests below and above it, the bottom first. Null when the host has
+         * no stacks.
+         */
+        pullRequestStack(target: RepoTarget, current: StackPullRequest): Promise<PullRequestStack | null>;
         /** Changes the details, the base branch, an assignee, a reviewer or a label of a pull request. */
         changePullRequest(target: RepoTarget, number: number, change: PullRequestChange): Promise<void>;
         /** The repositories of all GitHub providers that are on, each in the organizations of its scope. */
@@ -1047,6 +1053,7 @@ export const IpcChannels = {
     githubPullRequestCandidates: 'github:pullRequestCandidates',
     githubIssueReferences: 'github:issueReferences',
     githubIssueReference: 'github:issueReference',
+    githubPullRequestStack: 'github:pullRequestStack',
     githubChangePullRequest: 'github:changePullRequest',
     githubRepositories: 'github:repositories',
     githubRepoOf: 'github:repoOf',
