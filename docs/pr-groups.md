@@ -66,11 +66,13 @@ page. Select a row to open that pull request. The list stays open while you move
 
 ShipWarden finds the stack from the branches, so the list also shows stacks that a plan did not make:
 
-- Below: the pull request whose head branch is the base branch. An open pull request wins over a merged one. A pull
-  request from a fork is never below.
+- Below: the pull request whose head branch is the base branch. A pull request from a fork is never below.
 - Above: the open pull requests whose base branch is the head branch. When more than one pull request stacks on the same
   branch, the list follows the oldest one and tells how many other pull requests stack on it.
 - The list shows at most 10 pull requests below and 10 above.
+- The list stops at a long-lived branch. The default branch is long-lived. A branch that is the head of two or more
+  pull requests is also long-lived, for example `dev` in a release flow. So a merge of `main` back into `dev` is not
+  below a pull request to `main`.
 
 Only GitHub has stacks. `shipwarden pr stack [number]` and the MCP tool `pr_stack` give the same list.
 

@@ -113,7 +113,9 @@ export function PullRequestStack({ repo, pr }: { repo: RepoRef; pr: PullRequest 
     const toggle = () => setOpenStack(open ? null : stack.items.map(item => item.number));
     const below = stack.items.findIndex(item => item.number === stack.current);
     const above = stack.items.length - below - 1;
-    const where = [above > 0 && `${above} above`, below > 0 && `${below} below`].filter(Boolean).join(', ');
+    // For example "2 pull requests below this one." or "1 pull request above and 2 below this one."
+    const sides = [above > 0 && ([above, 'above'] as const), below > 0 && ([below, 'below'] as const)].filter(side => side !== false);
+    const where = sides.map(([count, side], index) => `${index === 0 ? pluralize(count, 'pull request') : count} ${side}`).join(' and ');
     const others = stack.others > 0 ? ` ${pluralize(stack.others, 'other pull request')} also ${stack.others === 1 ? 'stacks' : 'stack'} on this list.` : '';
     return (
         <Card as="section" className="pr-stack">
@@ -126,7 +128,7 @@ export function PullRequestStack({ repo, pr }: { repo: RepoRef; pr: PullRequest 
                             <Count value={stack.items.length} />
                         </span>
                         <span className="card-description">
-                            Pull requests {where} this one.{open ? ' The top is first.' : ''}
+                            {where} this one.{open ? ' The top is first.' : ''}
                             {others}
                         </span>
                     </span>
