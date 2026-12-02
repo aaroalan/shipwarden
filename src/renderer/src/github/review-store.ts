@@ -86,6 +86,8 @@ export function withoutAgentReview(state: ReviewState): ReviewState {
 class ReviewStore {
     private readonly states = new Map<string, ReviewState>();
     private readonly listeners = new Set<() => void>();
+    /** The head commit of the last file load of each pull request. */
+    private readonly filesHeads = new Map<string, string>();
 
     constructor() {
         // New changed files (for example after a push) remove the agent review comments that do not apply now.
@@ -238,10 +240,16 @@ class ReviewStore {
     /**
      * Returns the changed files of a pull request. Cached files return immediately. Stale files then load again in
      * the background. `force` loads the files now.
+     * `headRefOid` is the head commit that the caller shows. When it is different from the head commit of the last
+     * load, the files load now. The cached files are for the old commit, also when they are not stale.
      */
-    async loadFiles(target: RepoTarget, number: number, force = false): Promise<PullRequestFile[]> {
+    async loadFiles(target: RepoTarget, number: number, force = false, headRefOid?: string): Promise<PullRequestFile[]> {
+        const stateKey = key(target, number);
+        const lastHead = this.filesHeads.get(stateKey);
+        const newHead = headRefOid !== undefined && lastHead !== undefined && lastHead !== headRefOid;
+        if (headRefOid !== undefined) this.filesHeads.set(stateKey, headRefOid);
         const options = { queryKey: reviewKeys.files(target, number), queryFn: () => window.shipwarden.github.files(target, number) };
-        return force ? queryClient.fetchQuery({ ...options, staleTime: 0 }) : queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
+        return force || newHead ? queryClient.fetchQuery({ ...options, staleTime: 0 }) : queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
     }
 
     /**

@@ -115,7 +115,10 @@ export function ReviewView({
 
     const refresh = async () => {
         await Promise.all([
-            prQuery.refetch(),
+            // The file list has its own query. Without this load, the Files tab can show the diff of an old commit.
+            prQuery
+                .refetch()
+                .then(result => (repoRef && selected && result.data ? reviewStore.loadFiles(repoRef, selected, true, result.data.headRefOid) : undefined)),
             repo ? refreshRepo(repo) : undefined,
             // The checks have their own query. Without this load, a new CI run shows only after the next poll.
             repoRef ? queryClient.invalidateQueries({ queryKey: ciKeys.checksOf(repoRef) }) : undefined
