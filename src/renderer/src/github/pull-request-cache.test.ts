@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type { DashboardPullRequests, PullRequestCommentItem } from '@shared/dashboard';
 import type { BranchStatus, BranchSummary, PullRequest } from '@shared/github';
 import type { OpenPullRequest, RepoPullRequests } from '@shared/review-queue';
+import { stackEntryOf } from '@shared/pr-stack';
 import { keyRoots } from '../query-client';
 import {
     cachedPullRequest,
@@ -17,6 +18,7 @@ import {
     patchCommentItems,
     patchDashboardPullRequests,
     patchRepoPullRequests,
+    patchStack,
     reviewedPullRequest,
     viewerOf,
     withReaction,
@@ -324,5 +326,26 @@ describe('cache writes', () => {
         expect(viewerOf(client, makePr({ viewerDidAuthor: true }))).toEqual({ login: 'ann' });
         client.setQueryData([...keyRoots.repoPullRequests, 'acme/app'], { viewer: 'me', openCount: 1, pullRequests: [makeOpen()] });
         expect(viewerOf(client, makePr())).toEqual({ login: 'me' });
+    });
+});
+
+describe('patchStack', () => {
+    it('copies the changes of a pull request into its stack entry, and keeps the other entries', () => {
+        const pr = makePr();
+        const other = { ...stackEntryOf(pr), number: 6, url: 'https://github.com/acme/app/pull/6' };
+        const stack = { items: [other, stackEntryOf(pr)], current: 6, others: 0 };
+        const next = patchStack(stack, { ...pr, title: 'New title', state: 'MERGED' });
+        expect(next.items[0]).toBe(other);
+        expect(next.items[1]).toMatchObject({ title: 'New title', state: 'MERGED' });
+        expect(patchStack(stack, { ...pr, url: 'https://github.com/acme/app/pull/99' })).toBe(stack);
+    });
+
+    it('patches the cached stacks when a pull request changes', () => {
+        const client = new QueryClient();
+        const pr = makePr();
+        const key = [...keyRoots.pullRequestStack, 'acme/app', 6];
+        client.setQueryData(key, { items: [stackEntryOf(pr)], current: 6, others: 0 });
+        writePullRequest(client, pr, current => ({ ...current, isDraft: true }));
+        expect(client.getQueryData<{ items: { isDraft: boolean }[] }>(key)?.items[0].isDraft).toBe(true);
     });
 });

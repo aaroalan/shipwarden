@@ -39,7 +39,7 @@ one command.
 | Plans | `plan list`, `plan get <plan>`, `plan create <title>`, `plan update <plan>`, `plan remove <plan>`, `plan approve <plan>`, `plan run <plan>`, `plan pause <plan>`, `plan resume <plan>` |
 | Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
 | Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation remove <automation>`, `automation run <automation>` |
-| Pull requests | `pr list`, `pr get [number]`, `pr checks [number]`, `pr review [number] --event <approve\|request-changes\|comment>`, `pr merge [number]`, `pr update [number]`, `pr reply [number] --comment <id> --body <text>` |
+| Pull requests | `pr list`, `pr get [number]`, `pr checks [number]`, `pr stack [number]`, `pr review [number] --event <approve\|request-changes\|comment>`, `pr merge [number]`, `pr update [number]`, `pr reply [number] --comment <id> --body <text>` |
 | Tasks | `task connections`, `task list`, `task get`, `task create <title>`, `task update`, `task status <status>`, `task comment <body>` |
 | Other | `skill [install [--dir <folder>]]` |
 

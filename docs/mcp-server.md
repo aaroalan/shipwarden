@@ -142,7 +142,7 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 | Plans | `plan_list`, `plan_get`, `plan_create`, `plan_update`, `plan_remove`, `plan_approve`, `plan_run`, `plan_pause`, `plan_resume` |
 | Steps of a plan | `plan_step_add`, `plan_step_update`, `plan_step_remove`, `plan_step_move`, `plan_step_continue`, `plan_step_done`, `plan_step_skip` |
 | Automations | `automation_list`, `automation_get`, `automation_create`, `automation_save`, `automation_status`, `automation_remove`, `automation_run` |
-| Pull requests | `pr_list`, `pr_get`, `pr_checks`, `pr_review`, `pr_merge`, `pr_update`, `pr_reply` |
+| Pull requests | `pr_list`, `pr_get`, `pr_checks`, `pr_stack`, `pr_review`, `pr_merge`, `pr_update`, `pr_reply` |
 | Tasks | `task_connections`, `task_list`, `task_get`, `task_create`, `task_update`, `task_status`, `task_comment` |
 
 - A `worktree` argument is a path, a branch, or a name. Without it, the tool uses this worktree.

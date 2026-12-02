@@ -448,6 +448,14 @@ export const OPS: readonly OpSpec[] = [
         params: [PR_NUMBER, PR_REPO, WORKTREE]
     },
     {
+        name: 'pr.stack',
+        title: 'Get the stack of a pull request',
+        description:
+            'Returns the stack of a pull request. A pull request stacks on the pull request whose head branch is its base branch. The list shows each pull request below and above, with its state and checks.',
+        kind: 'read',
+        params: [PR_NUMBER, PR_REPO, WORKTREE]
+    },
+    {
         name: 'pr.review',
         title: 'Review a pull request',
         description: 'Submits a review of a pull request: approve it, request changes, or add a comment.',

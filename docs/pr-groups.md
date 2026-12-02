@@ -55,6 +55,25 @@ The review can take a few minutes. You can leave the page while it works.
 - A pull request with new commits since the last review shows "Changed". Select "Review with agent" again to review the
   new commits.
 
+## The stack of a pull request
+
+A pull request stacks on the pull request whose head branch is its base branch. The page of a stacked pull request in
+the Review view shows a "Stack" list under the summary, as GitHub does. The list shows the pull requests from the top to
+the bottom of the stack. The list starts collapsed. Select "Stack" to open it. Each row shows the number, the title, the
+state, and the checks. The branches (`base ← head`) are under the title. A long branch name is cut short. Hover a branch
+to see the full name, and select the copy button that shows over the name to copy it. "This pull request" marks the open
+page. Select a row to open that pull request. The list stays open while you move between the pull requests of the stack.
+
+ShipWarden finds the stack from the branches, so the list also shows stacks that a plan did not make:
+
+- Below: the pull request whose head branch is the base branch. An open pull request wins over a merged one. A pull
+  request from a fork is never below.
+- Above: the open pull requests whose base branch is the head branch. When more than one pull request stacks on the same
+  branch, the list follows the oldest one and tells how many other pull requests stack on it.
+- The list shows at most 10 pull requests below and 10 above.
+
+Only GitHub has stacks. `shipwarden pr stack [number]` and the MCP tool `pr_stack` give the same list.
+
 ## Stack actions
 
 The group of a plan that stacks its steps has a "Stack" card with two actions. The card shows when the plan has open

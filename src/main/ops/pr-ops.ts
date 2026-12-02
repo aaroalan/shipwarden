@@ -1,5 +1,6 @@
 import { basename } from 'path';
 import type { CheckRun, MergeMethod, PullRequest, PullRequestFilter, RepoRef, RepoTarget, ReviewEvent } from '@shared/github';
+import { stackEntryOf, stackText } from '@shared/pr-stack';
 import { CliError } from '../cli/cli-server';
 import { appliedChange, changeText, clip, pullRequestChanges, pullRequestSummary, threadOf, type McpWorktree } from '../mcp/tools';
 import { findRepo, type OpCall, type OpHandler } from './ops-runner';
@@ -119,6 +120,13 @@ export const PR_OPS: Record<string, OpHandler> = {
                 ...(check.url ? { url: check.url } : {})
             }))
         };
+    },
+
+    async 'pr.stack'(call) {
+        const { place, pr } = await pullRequestOf(call);
+        const stack = await call.service.pullRequests.stack(place.target, stackEntryOf(pr));
+        if (!stack) throw new CliError('badRequest', `The code host of "${place.label}" has no stacks. Only GitHub has stacks.`);
+        return { message: stackText(stack), current: stack.current, pullRequests: stack.items, others: stack.others };
     },
 
     async 'pr.review'(call) {

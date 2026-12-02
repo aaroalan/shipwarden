@@ -15,6 +15,7 @@ import type {
 } from '@shared/github';
 import type { AgentPullRequestChange } from '@shared/mcp';
 import { checkOpInput, findOp, opApproval, type OpSpec } from '@shared/ops';
+import type { PullRequestStack, StackPullRequest } from '@shared/pr-stack';
 import type { Plan } from '@shared/plans';
 import type { Project } from '@shared/projects';
 import type { ConnectionInfo, Task, TaskSource, TaskLink } from '@shared/tasks';
@@ -44,6 +45,8 @@ export interface OpsPullRequests {
     list(repo: RepoRef, filter: PullRequestFilter, query?: string): Promise<PullRequestSummary[]>;
     get(target: RepoTarget, number: number): Promise<PullRequest>;
     checks(target: RepoTarget, sha: string): Promise<CheckRun[]>;
+    /** The stack of a pull request, the bottom first. Null when the host has no stacks. */
+    stack(target: RepoTarget, current: StackPullRequest): Promise<PullRequestStack | null>;
     review(target: RepoTarget, number: number, headSha: string, event: ReviewEvent, body: string): Promise<void>;
     merge(target: RepoTarget, number: number, headSha: string, method: MergeMethod): Promise<void>;
     change(target: RepoTarget, number: number, change: PullRequestChange): Promise<void>;

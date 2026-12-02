@@ -34,6 +34,7 @@ import { LogView } from './LogView';
 import { PullRequestFilesStream } from './PullRequestFilesStream';
 import { BaseBranch, BranchName, ConflictBadge, PullRequestCommitList, PullRequestFileList, PullRequestPanel, StateBadge } from './PullRequestPanel';
 import { PullRequestSummary } from './PullRequestSummary';
+import { PullRequestStack } from './PullRequestStack';
 import { PullRequestTitle } from './PullRequestTitle';
 import { changePullRequest } from '../github/pull-request-mutations';
 import { useCheckCounts, type CheckCounts } from '../github/use-check-counts';
@@ -689,6 +690,7 @@ export function ReviewPullRequest({
                     </div>
                 )}
                 <PullRequestSummary pr={pr} checks={checkCounts} onSelectTab={selectTab} />
+                <PullRequestStack repo={repo} pr={pr} />
             </header>
             {groupOpen && onOpenGroup && <AddToGroupDialog repo={repo} pr={pr} onClose={() => setGroupOpen(false)} onOpenGroup={onOpenGroup} />}
             {planOpen && onOpenPlan && projects && (

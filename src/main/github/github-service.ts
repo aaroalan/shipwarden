@@ -28,12 +28,14 @@ import type {
 import type { DashboardPullRequests, PipelineApprovalItem, PullRequestCommentItem } from '@shared/dashboard';
 import type { WorkflowRun } from '@shared/pipelines';
 import type { WorkflowJobSpec } from '@shared/workflow-graph';
+import type { StackStep } from '@shared/pr-stack';
 import type { RepoPullRequests } from '@shared/review-queue';
 import type { GitHubClient } from './github-client';
 import * as actions from './actions';
 import { headOf, resolvePullTarget, setPullRequestInto, type PullTarget } from './fork-target';
 import { DashboardLoader } from './dashboard-loader';
 import * as pulls from './pull-requests';
+import { fetchStackStep } from './pr-stack';
 import { fetchRepoPullRequests } from './repo-pull-requests';
 import * as reviews from './review-actions';
 import { commentOnGitHub, uploadToGitHub, type UploadFile } from '../screenshots/screenshot-upload';
@@ -201,6 +203,11 @@ export class GitHubService {
     /** Returns the issues and the pull requests of the repository that match a "#" reference. */
     async issueReferences(repo: RepoRef, query: string): Promise<IssueReference[]> {
         return pulls.fetchIssueReferences(this.client, repo, query);
+    }
+
+    /** Returns the pull request whose head branch is `down`, and the open pull requests whose base branch is `up`. */
+    async stackStep(repo: RepoRef, down: string | null, up: string | null): Promise<StackStep> {
+        return fetchStackStep(this.client, repo, down, up);
     }
 
     /** Returns the issue or the pull request with the number, or null when the repository has no item with the number. */

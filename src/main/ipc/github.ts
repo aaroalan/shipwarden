@@ -15,6 +15,8 @@ import type {
 } from '@shared/github';
 import type { ReviewProviderChange, ReviewProviderKind } from '@shared/review-providers';
 import type { Snooze } from '@shared/snooze';
+import { stackEntryFrom } from '@shared/pr-stack';
+import { pullRequestStack } from '../source-host';
 import type { Services } from '../services';
 import { approvalTargetOf, isWebUrl, newPullRequestOf, onlyStrings, optionalString, repoRefOf } from './args';
 
@@ -97,6 +99,11 @@ export function registerGitHubIpc({ reviewProviders, seen, snoozes, stats }: Pic
     ipcMain.handle(IpcChannels.githubIssueReferences, async (_event, target: RepoTarget, query: unknown) =>
         (await host(target)).issueReferences(target, String(query ?? '').slice(0, 100))
     );
+    ipcMain.handle(IpcChannels.githubPullRequestStack, async (_event, target: RepoTarget, current: unknown) => {
+        const entry = stackEntryFrom(current);
+        if (!entry) throw new Error('The pull request of the stack is not valid.');
+        return pullRequestStack(await host(target), target, entry);
+    });
     ipcMain.handle(IpcChannels.githubIssueReference, async (_event, target: RepoTarget, number: number) =>
         (await host(target)).issueReference(target, Number(number))
     );
