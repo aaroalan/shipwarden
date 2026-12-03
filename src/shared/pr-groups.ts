@@ -50,6 +50,8 @@ export interface GroupReviewComment {
     body: string;
     /** When the user sent the comment to the agent of its pull request. */
     sentAt?: number;
+    /** When the user last changed the text of the comment. */
+    editedAt?: number;
 }
 
 /** The result of the last group review. */
@@ -287,6 +289,8 @@ function reviewCommentOf(value: unknown): GroupReviewComment | undefined {
     if (lineText !== undefined && comment.line) comment.lineText = lineText;
     const sentAt = time(raw.sentAt);
     if (sentAt) comment.sentAt = sentAt;
+    const editedAt = time(raw.editedAt);
+    if (editedAt) comment.editedAt = editedAt;
     return comment;
 }
 
@@ -404,6 +408,45 @@ export function reviewCommentsPrompt(comments: readonly GroupReviewComment[]): s
 /** Returns the review with the comments of the IDs marked as sent at `now`. */
 export function withCommentsSent(review: GroupReviewResult, ids: ReadonlySet<string>, now: number): GroupReviewResult {
     return { ...review, comments: review.comments?.map(comment => (ids.has(comment.id) ? { ...comment, sentAt: now } : comment)) };
+}
+
+/** Returns the comment of the ID. Throws an error that lists the IDs of the review when the ID is not in the review. */
+export function reviewComment(review: GroupReviewResult, id: string): GroupReviewComment {
+    const all = review.comments ?? [];
+    const found = all.find(comment => comment.id === id);
+    if (!found) throw new Error(`The review has no comment ${id}. Its comments are: ${all.map(comment => comment.id).join(', ') || 'none'}.`);
+    return found;
+}
+
+/**
+ * Returns the review with a new text for the comment of the ID. The text of a sent comment changed after the agent got
+ * it, so the comment is not sent anymore. Throws an error for a wrong ID, an empty text, or a text that is too long.
+ */
+export function withCommentText(review: GroupReviewResult, id: string, body: string, now: number): GroupReviewResult {
+    reviewComment(review, id);
+    const text = body.trim();
+    if (!text) throw new Error('The text of the comment is empty. To remove the comment, remove it instead.');
+    if (text.length > MAX_COMMENT_LENGTH) throw new Error(`The text of the comment is too long. The limit is ${MAX_COMMENT_LENGTH} characters.`);
+    return {
+        ...review,
+        comments: review.comments?.map(comment => {
+            if (comment.id !== id || comment.body === text) return comment;
+            const { sentAt: _sent, ...rest } = comment;
+            return { ...rest, body: text, editedAt: now };
+        })
+    };
+}
+
+/** Returns the review without the comment of the ID. The counts of its pull request go down by one. Throws for a wrong ID. */
+export function withoutComment(review: GroupReviewResult, id: string): GroupReviewResult {
+    const removed = reviewComment(review, id);
+    const counts = review.counts[removed.key];
+    const field = removed.path ? 'comments' : 'notes';
+    return {
+        ...review,
+        comments: review.comments?.filter(comment => comment.id !== id),
+        counts: counts ? { ...review.counts, [removed.key]: { ...counts, [field]: Math.max(0, counts[field] - 1) } } : review.counts
+    };
 }
 
 /**

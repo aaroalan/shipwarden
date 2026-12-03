@@ -168,7 +168,9 @@ export type CliPageRequest =
     | { action: 'plan.step'; planId: string; stepId: string; command: 'continue' | 'done' | 'skip' }
     /** Sends comments of the last review of a PR group to the agents. Without `commentIds`, the comments that are not sent. */
     | { action: 'group.review.send'; groupId: string; commentIds?: string[]; push: boolean }
-    | { action: 'group.review.clear'; groupId: string };
+    | { action: 'group.review.clear'; groupId: string }
+    /** Changes the text of a comment of the last review of a PR group. Without `body`, removes the comment. */
+    | { action: 'group.review.comment'; groupId: string; commentId: string; body?: string };
 
 /** The answer of the page. */
 export interface CliPageResult {

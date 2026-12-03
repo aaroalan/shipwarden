@@ -8,7 +8,10 @@ import {
     prKey,
     reviewCommentsPrompt,
     selectReviewComments,
+    reviewComment,
     withCommentsSent,
+    withCommentText,
+    withoutComment,
     type GroupReviewComment,
     type GroupReviewCounts,
     type PrGroup
@@ -233,6 +236,33 @@ export async function clearGroupReview(groupId: string): Promise<void> {
     if (!group) throw new Error('The group does not exist anymore.');
     for (const pr of group.pullRequests) reviewStore.clearAgentReview(pr.repo, pr.number);
     await updateGroup(groupId, ({ lastReview: _removed, ...rest }) => rest);
+}
+
+/**
+ * Changes the text of a comment of the last review of a group. Without `body`, removes the comment. The agent comment
+ * that waits in the review of its pull request changes in the same way. Throws an error for a wrong ID or an empty text.
+ */
+export async function editGroupReviewComment(groupId: string, id: string, body: string | undefined): Promise<void> {
+    const group = cachedGroup(groupId);
+    if (!group) throw new Error('The group does not exist anymore.');
+    if (!group.lastReview) throw new Error(`The group "${group.name}" has no review.`);
+    const before = reviewComment(group.lastReview, id);
+    const now = Date.now();
+    // The pure functions check the ID and the text before the save. An error rejects the promise and changes nothing.
+    const change = (current: PrGroup): PrGroup => {
+        if (!current.lastReview) throw new Error(`The group "${current.name}" has no review.`);
+        return {
+            ...current,
+            lastReview: body === undefined ? withoutComment(current.lastReview, id) : withCommentText(current.lastReview, id, body, now)
+        };
+    };
+    change(group);
+    await updateGroup(groupId, change);
+    const pr = group.pullRequests.find(item => prKey(item) === before.key);
+    if (pr && before.path && before.line && before.side) {
+        const match = { path: before.path, line: before.line, side: before.side, body: before.body };
+        reviewStore.replaceAgentComment(pr.repo, pr.number, match, body?.trim());
+    }
 }
 
 /** The result of `sendGroupReviewComments`. */

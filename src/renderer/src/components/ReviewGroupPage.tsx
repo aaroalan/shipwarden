@@ -37,7 +37,7 @@ import { cancelGroupReview, dismissGroupError, removeGroup, runGroupReview, upda
 import { alertDialog, confirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 import { PromptAgentsCard, type PromptTarget } from './PromptAgentsCard';
-import { GROUP_REVIEW_TITLE, GroupReviewCard } from './GroupReviewCard';
+import { GROUP_REVIEW_TITLE, GroupReviewCard, inlineKey, PullRequestFeedback } from './GroupReviewCard';
 import { StateBadge } from './PullRequestParts';
 import { Button, Card, CardBody, CardFooter, CardHeader, Chip, type ChipTone, Field, IconButton, Input, PageHeader, SplitButton, TextArea } from './ui';
 import { STRICTNESS_MENU_TITLE, strictnessMenuItems, strictnessTitle } from './review-strictness-menu';
@@ -146,7 +146,7 @@ export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan
                         <div className="flow-main">
                             <PullRequestList group={group} onOpen={onOpenPullRequest} />
                             <GroupPromptAgents group={group} />
-                            <GroupReviewCard group={group} onOpenPullRequest={onOpenPullRequest} />
+                            <GroupReviewCard group={group} onOpenPullRequest={onOpenPullRequest} inlineKeys={new Set(group.pullRequests.map(inlineKey))} />
                         </div>
                         <aside className="flow-side">
                             <StackCard group={group} />
@@ -353,28 +353,32 @@ function GroupRow({ group, pr, stackLabel, stackItem, dropClass, dragProps, reor
     }, [counts]);
 
     return (
-        <li className={`review-group-row${dropClass}`} title={reorderHint} {...dragProps} onKeyDown={onMoveByKey}>
-            <button type="button" className="review-group-open" onClick={onOpen}>
-                <span className="review-group-repo">
-                    {repoLabel(pr.repo)} <span className="review-pr-number">#{pr.number}</span>
+        <li className={`review-group-item${dropClass}`}>
+            {/* Only the row drags. Thus the user can select the text of the review comments under it. */}
+            <div className="review-group-row" title={reorderHint} {...dragProps} onKeyDown={onMoveByKey}>
+                <button type="button" className="review-group-open" onClick={onOpen}>
+                    <span className="review-group-repo">
+                        {repoLabel(pr.repo)} <span className="review-pr-number">#{pr.number}</span>
+                    </span>
+                    <span className="review-group-title">{data?.title ?? pr.title ?? (query.isError ? 'Could not load the pull request' : 'Loading…')}</span>
+                </button>
+                <span className="review-group-meta">
+                    {stackItem && <StackItemChip item={stackItem} />}
+                    {stackLabel && data?.state === 'OPEN' && <span className="review-group-base">{stackLabel}</span>}
+                    {data && <StateBadge pr={data} />}
+                    {changed && (
+                        <Chip tone="warning" title="The pull request has new commits since the last group review, or it was not in that review.">
+                            Changed
+                        </Chip>
+                    )}
+                    {result && !changed && <span className="review-group-result">{result}</span>}
                 </span>
-                <span className="review-group-title">{data?.title ?? pr.title ?? (query.isError ? 'Could not load the pull request' : 'Loading…')}</span>
-            </button>
-            <span className="review-group-meta">
-                {stackItem && <StackItemChip item={stackItem} />}
-                {stackLabel && data?.state === 'OPEN' && <span className="review-group-base">{stackLabel}</span>}
-                {data && <StateBadge pr={data} />}
-                {changed && (
-                    <Chip tone="warning" title="The pull request has new commits since the last group review, or it was not in that review.">
-                        Changed
-                    </Chip>
-                )}
-                {result && !changed && <span className="review-group-result">{result}</span>}
-            </span>
-            <span className="review-group-tools">
-                <IconButton size="sm" icon={<X size={14} />} label={`Remove ${repoLabel(pr.repo)}#${pr.number} from the group`} onClick={onRemove} />
-                {reorderHint && <GripVertical className="drag-grip" size={12} strokeWidth={1.75} aria-hidden="true" />}
-            </span>
+                <span className="review-group-tools">
+                    <IconButton size="sm" icon={<X size={14} />} label={`Remove ${repoLabel(pr.repo)}#${pr.number} from the group`} onClick={onRemove} />
+                    {reorderHint && <GripVertical className="drag-grip" size={12} strokeWidth={1.75} aria-hidden="true" />}
+                </span>
+            </div>
+            <PullRequestFeedback group={group} pr={pr} />
         </li>
     );
 }

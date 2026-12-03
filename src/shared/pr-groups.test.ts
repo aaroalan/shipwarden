@@ -8,6 +8,8 @@ import {
     reviewCommentsPrompt,
     selectReviewComments,
     withCommentsSent,
+    withCommentText,
+    withoutComment,
     type GroupReviewResult,
     type PrGroup,
     groupFolderNote,
@@ -260,6 +262,23 @@ describe('saved group review comments', () => {
         expect(selectReviewComments(review()).map(comment => comment.id)).toEqual(['c1']);
         expect(selectReviewComments(review(), ['c2', 'c2']).map(comment => comment.id)).toEqual(['c2']);
         expect(() => selectReviewComments(review(), ['c9'])).toThrow('The review has no comment c9. Its comments are: c1, c2.');
+    });
+
+    it('changes the text of a comment, and the comment is not sent anymore', () => {
+        const changed = withCommentText(review(), 'c2', '  New note.  ', 9);
+        expect(changed.comments?.[1]).toEqual({ id: 'c2', key: 'octo/web#2', body: 'New note.', editedAt: 9 });
+        // The same text changes nothing.
+        expect(withCommentText(review(), 'c2', 'General note.', 9).comments?.[1]).toEqual(review().comments?.[1]);
+        expect(() => withCommentText(review(), 'c2', '  ', 9)).toThrow('The text of the comment is empty.');
+        expect(() => withCommentText(review(), 'c9', 'x', 9)).toThrow('Its comments are: c1, c2.');
+    });
+
+    it('removes a comment and counts one less for its pull request', () => {
+        const counts = { 'octo/api#1': { comments: 1, notes: 0 }, 'octo/web#2': { comments: 0, notes: 1 } };
+        const removed = withoutComment(review({ counts }), 'c2');
+        expect(removed.comments?.map(comment => comment.id)).toEqual(['c1']);
+        expect(removed.counts).toEqual({ 'octo/api#1': { comments: 1, notes: 0 }, 'octo/web#2': { comments: 0, notes: 0 } });
+        expect(() => withoutComment(review(), 'c9')).toThrow('The review has no comment c9.');
     });
 
     it('marks the sent comments', () => {

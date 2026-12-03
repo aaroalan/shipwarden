@@ -2,7 +2,17 @@ import type { CliResult } from '@shared/cli';
 import { formatAgo, pluralize } from '@shared/format';
 import { repoLabel } from '@shared/github';
 import { findPlan } from '@shared/plan-edits';
-import { commentPlace, findGroup, prKey, selectReviewComments, type GroupReviewResult, type PrGroup } from '@shared/pr-groups';
+import {
+    commentPlace,
+    findGroup,
+    prKey,
+    reviewComment,
+    selectReviewComments,
+    withCommentText,
+    type GroupReviewComment,
+    type GroupReviewResult,
+    type PrGroup
+} from '@shared/pr-groups';
 import { CliError } from '../cli/cli-server';
 import { clip } from '../mcp/tools';
 import type { OpCall, OpHandler } from './ops-runner';
@@ -61,6 +71,15 @@ export function groupReviewText(group: PrGroup, review: GroupReviewResult, now: 
     return lines.join('\n');
 }
 
+/** The comment of the "comment" value in the last review of the group. A wrong ID gives the list of the IDs. */
+function commentOf(call: OpCall, review: GroupReviewResult): GroupReviewComment {
+    try {
+        return reviewComment(review, call.text('comment')?.trim() ?? '');
+    } catch (error) {
+        throw new CliError('badRequest', error instanceof Error ? error.message : String(error));
+    }
+}
+
 export const GROUP_OPS: Record<string, OpHandler> = {
     'group.review.get': async call => {
         const group = await groupOf(call);
@@ -94,6 +113,35 @@ export const GROUP_OPS: Record<string, OpHandler> = {
         });
         const output: CliResult = { message: result.message, sent: result.sent ?? [], results: result.results ?? [] };
         return output;
+    },
+
+    'group.review.comment.edit': async call => {
+        const group = await groupOf(call);
+        const review = reviewOf(group);
+        const comment = commentOf(call, review);
+        const body = call.text('body') ?? '';
+        try {
+            // The same check as the page, before the approval.
+            withCommentText(review, comment.id, body, call.now());
+        } catch (error) {
+            throw new CliError('badRequest', error instanceof Error ? error.message : String(error));
+        }
+        await call.approve(
+            `Change the comment ${comment.id} (${comment.key}, ${commentPlace(comment)}) of the review of "${clip(group.name, 80)}" to: ${clip(body.trim(), 200)}`
+        );
+        const result = await call.page({ action: 'group.review.comment', groupId: group.id, commentId: comment.id, body });
+        return { message: result.message };
+    },
+
+    'group.review.comment.remove': async call => {
+        const group = await groupOf(call);
+        const review = reviewOf(group);
+        const comment = commentOf(call, review);
+        await call.approve(
+            `Remove the comment ${comment.id} (${comment.key}, ${commentPlace(comment)}) from the review of "${clip(group.name, 80)}": ${clip(comment.body.trim(), 200)}`
+        );
+        const result = await call.page({ action: 'group.review.comment', groupId: group.id, commentId: comment.id });
+        return { message: result.message };
     },
 
     'group.review.clear': async call => {

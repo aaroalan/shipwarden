@@ -472,6 +472,24 @@ describe('the PR group operations', () => {
         expect(pages).toEqual([{ action: 'group.review.send', groupId: 'g1', commentIds: ['c2'], push: false }]);
     });
 
+    it('changes the text of a comment after the approval, and refuses a wrong ID or an empty text first', async () => {
+        const { run, pages, approvals } = setup();
+        await expect(run('group.review.comment.edit', { group: 'g1', comment: 'c9', body: 'x' })).rejects.toThrow('Its comments are: c1, c2, c3.');
+        await expect(run('group.review.comment.edit', { group: 'g1', comment: 'c1', body: '  ' })).rejects.toThrow('The text of the comment is empty.');
+        expect(approvals).toEqual([]);
+        await run('group.review.comment.edit', { group: 'Login plan', comment: 'c1', body: 'Use the new token.' });
+        expect(approvals[0]).toMatchObject({ tool: 'group.review.comment.edit' });
+        expect(approvals[0].summary).toContain('Change the comment c1');
+        expect(pages).toEqual([{ action: 'group.review.comment', groupId: 'g1', commentId: 'c1', body: 'Use the new token.' }]);
+    });
+
+    it('asks for each remove of a comment', async () => {
+        const { run, pages, approvals } = setup();
+        await run('group.review.comment.remove', { group: 'g1', comment: 'c3' });
+        expect(approvals[0]).toMatchObject({ tool: 'group.review.comment.remove', once: true });
+        expect(pages).toEqual([{ action: 'group.review.comment', groupId: 'g1', commentId: 'c3' }]);
+    });
+
     it('asks for each clear of a review', async () => {
         const { run, pages, approvals } = setup();
         await run('group.review.clear', { group: 'g1' });

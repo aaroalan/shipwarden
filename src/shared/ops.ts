@@ -391,6 +391,41 @@ export const OPS: readonly OpSpec[] = [
         ]
     },
     {
+        name: 'group.review.comment.edit',
+        title: 'Change a review comment',
+        description:
+            'Changes the text of one comment of the last review of a PR group. The agent comment that waits in the review of its pull request changes too. A sent comment becomes not sent, because the agent did not get the new text.',
+        kind: 'write',
+        params: [
+            GROUP,
+            {
+                name: 'comment',
+                type: 'string',
+                required: true,
+                positional: true,
+                description: 'The ID of the comment, from group.review.get. For example "c3".'
+            },
+            { name: 'body', type: 'string', required: true, positional: true, description: 'The new text of the comment, in Markdown.' }
+        ]
+    },
+    {
+        name: 'group.review.comment.remove',
+        title: 'Remove a review comment',
+        description:
+            'Removes one comment from the last review of a PR group. The agent comment that waits in the review of its pull request also goes. The other comments stay.',
+        kind: 'confirm',
+        params: [
+            GROUP,
+            {
+                name: 'comment',
+                type: 'string',
+                required: true,
+                positional: true,
+                description: 'The ID of the comment, from group.review.get. For example "c3".'
+            }
+        ]
+    },
+    {
         name: 'group.review.clear',
         title: 'Clear the review of a PR group',
         description:

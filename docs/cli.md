@@ -38,7 +38,7 @@ one command.
 | Agents | `agent list`, `agent start`, `agent send <prompt>`, `agent wait`, `agent stop [session]` |
 | Plans | `plan list`, `plan get <plan>`, `plan create <title>`, `plan update <plan>`, `plan remove <plan>`, `plan approve <plan>`, `plan run <plan>`, `plan pause <plan>`, `plan resume <plan>` |
 | Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
-| PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--no-push]`, `group review clear <group>` |
+| PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--no-push]`, `group review comment edit <group> <comment> <body>`, `group review comment remove <group> <comment>`, `group review clear <group>` |
 | Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation station <automation> <station\|none\|auto>`, `automation remove <automation>`, `automation run <automation>` |
 | Factories | `factory list`, `factory get <factory>`, `factory create <name> --repo <repo>`, `factory update <factory>`, `factory remove <factory>`, `factory map [factory]` |
 | Blueprints | `blueprint list`, `blueprint get <blueprint>`, `blueprint apply [blueprint] [--json <json>] [--factory <factory>]`, `blueprint export [name] [--factory <factory>]` |
@@ -69,6 +69,7 @@ shipwarden worktree create eng-42-login --task 86a1b2c --agent claude-code
 
 # Read the review of the PR group of a plan, and send two of its comments to the agents.
 shipwarden group review get "Login plan"
+shipwarden group review comment edit "Login plan" c1 "Use the new token here."
 shipwarden group review send "Login plan" --comments c1 --comments c3
 
 # Turn an automation off.
@@ -94,6 +95,8 @@ Values:
 - A plan is an ID or a title. A step is an ID, a number (1 is the first step), or a title.
 - A `<group>` is the ID or the name of a PR group, or the ID or the title of its plan. A comment ID (for example `c3`)
   comes from `group review get`. `group review send` without `--comments` sends all comments that are not sent.
+  `group review comment edit` changes the text of a comment. A sent comment then becomes not sent.
+  `group review comment remove` asks the user at each call.
 - A `pr` command without a number uses the pull request of the branch of the worktree. `--repo` is a project folder,
   its name, or `owner/name`.
 - A `task` command without `--task` uses the task of the worktree.

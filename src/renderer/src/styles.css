@@ -5985,8 +5985,8 @@ button:focus-visible,
 
 .repo-header.dragging,
 .project-menu-item.dragging,
-.review-group-row.dragging,
-.plan-run-row.dragging,
+.plan-run-item.dragging,
+.review-group-item.dragging,
 .queue-row.dragging,
 .plan-step-row.dragging {
     opacity: 0.4;
@@ -5994,16 +5994,16 @@ button:focus-visible,
 
 .repo-header.drop-before,
 .project-menu-item.drop-before,
-.review-group-row.drop-before,
-.plan-run-row.drop-before,
+.review-group-item.drop-before,
+.plan-run-item.drop-before,
 .queue-row.drop-before {
     box-shadow: inset 0 2px 0 var(--accent);
 }
 
 .repo-header.drop-after,
 .project-menu-item.drop-after,
-.review-group-row.drop-after,
-.plan-run-row.drop-after,
+.review-group-item.drop-after,
+.plan-run-item.drop-after,
 .queue-row.drop-after {
     box-shadow: inset 0 -2px 0 var(--accent);
 }
@@ -13320,12 +13320,15 @@ button.pr-summary-cell:hover {
     border-top: 1px solid var(--border);
 }
 
+.review-group-item {
+    border-bottom: 1px solid var(--border);
+}
+
 .review-group-row {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 8px 10px 8px 14px;
-    border-bottom: 1px solid var(--border);
 }
 
 .review-group-open {
@@ -13493,6 +13496,31 @@ button.pr-summary-cell:hover {
     gap: 8px;
 }
 
+/* The edit and remove buttons of a comment go to the right end of its head row. They show on hover and on focus. */
+.group-review-comment-tools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    opacity: 0;
+}
+
+.group-review-comment:hover .group-review-comment-tools,
+.group-review-comment-tools:focus-within {
+    opacity: 1;
+}
+
+.group-review-edited {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.group-review-edit-tools {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
 .group-review-place {
     overflow: hidden;
     color: var(--muted);
@@ -13528,6 +13556,52 @@ button.pr-summary-cell:hover {
 }
 
 .group-review-comment-body > :last-child {
+    margin-bottom: 0;
+}
+
+/* The part of the group review under the row of a pull request, on the plan page and the group page. */
+.pr-feedback {
+    padding: 0 16px 12px 54px;
+}
+
+.review-group-item .pr-feedback {
+    padding-left: 14px;
+}
+
+.pr-feedback-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.pr-feedback-toggle:hover .pr-feedback-label {
+    color: var(--text-strong);
+}
+
+.pr-feedback-label {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.pr-feedback-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.pr-feedback-body .group-review-pr-summary > :first-child {
+    margin-top: 0;
+}
+
+.pr-feedback-body .group-review-pr-summary > :last-child {
     margin-bottom: 0;
 }
 
@@ -16780,7 +16854,7 @@ button.pr-summary-cell:hover {
     padding: 10px 16px;
 }
 
-.plan-run-row + .plan-run-row {
+.plan-run-item + .plan-run-item {
     border-top: 1px solid var(--border);
 }
 
@@ -17089,6 +17163,9 @@ button.pr-summary-cell:hover {
 .flow-side {
     position: sticky;
     top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
 }
 
 /* A page that is too narrow for three columns hides the outline. The side panel shows the same steps. */

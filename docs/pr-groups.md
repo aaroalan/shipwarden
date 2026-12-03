@@ -59,22 +59,34 @@ The review can take a few minutes. You can leave the page while it works.
 
 ### The review card
 
-The "Review" card shows the summary of the group. Under it, each pull request with a summary or comments has a part with
-its summary and its comments. Each comment shows its file and line, the line of code, and the text. A note that is not
-on a changed line shows "General". Select the title of a pull request to open it.
+The "Review" card shows the summary of the group. The summary and the comments of each pull request show inline, under
+the row of the pull request in the "Pull requests" card. Each comment shows its file and line, the line of code, and the
+text. A note that is not on a changed line shows "General". The part under a row starts open when a comment of the pull
+request did not go to an agent. Select "Group review" in the row to open or close it.
+
+The comments of a pull request that is not in the group now show in the "Review" card.
+
+Select the comments in the rows, then send them from the "Review" card. The rows and the card use the same selection.
 
 - Send comments to the agents: select the comments, then select "Send to agents". The agent in the worktree of each pull
   request gets only the comments of that pull request, in one prompt. A pull request without a worktree gets a new
   worktree. "Commit and push" tells the agents to push their changes. A comment that an agent got shows "Sent", and
   starts unselected the next time.
 - "All" selects or clears all comments.
+- Change a comment: point to it and select the pencil. Change the text, then select "Save" or press ⌘↩. The comment
+  shows "Edited". A sent comment becomes not sent, because the agent did not get the new text. The agent comment that
+  waits in the review of the pull request gets the same text, if you did not change it there.
+- Remove a comment: point to it and select the trash icon. The agent comment that waits in the review of the pull
+  request also goes.
 - "Clear review" removes the review from the group: the summary and all comments. The agent comments that wait in the
   review of each pull request also go, as with "Clear agent review" on one pull request. Your own comments stay.
 
 A review that an older version of ShipWarden made has no saved comments. Review the group again to see them in the card.
 
-`shipwarden group review get <group>`, `group review send <group>`, and `group review clear <group>` do the same from
-a terminal. The MCP tools are `group_review_get`, `group_review_send`, and `group_review_clear`. A `<group>` is the ID or
+`shipwarden group review get <group>`, `group review send <group>`, `group review comment edit <group> <comment> <body>`,
+`group review comment remove <group> <comment>`, and `group review clear <group>` do the same from a terminal. The MCP
+tools are `group_review_get`, `group_review_send`, `group_review_comment_edit`, `group_review_comment_remove`, and
+`group_review_clear`. A `<group>` is the ID or
 the name of the group, or the ID or the title of its plan.
 
 ## The stack of a pull request

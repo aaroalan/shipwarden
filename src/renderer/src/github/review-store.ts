@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
     targetKey,
     type CommitFiles,
+    type DiffSide,
     type FileVersions,
     type PendingComment,
     type PullRequest,
@@ -122,6 +123,26 @@ class ReviewStore {
         this.update(target, number, state => ({
             ...state,
             pending: state.pending.map(item => (item === comment ? { ...item, body, needsDecision: undefined } : item))
+        }));
+    }
+
+    /**
+     * Changes or removes the agent comment that a group review added to the pull request: the comment with the place
+     * and the text of `match`. Without `body`, the comment goes. A comment that the user changed has a different text,
+     * so it stays as it is.
+     */
+    replaceAgentComment(
+        target: RepoTarget,
+        number: number,
+        match: { path: string; line: number; side: DiffSide; body: string },
+        body: string | undefined
+    ): void {
+        const same = (item: PendingComment) =>
+            !!item.fromAgent && item.path === match.path && item.line === match.line && item.side === match.side && item.body === match.body;
+        if (!this.get(target, number).pending.some(same)) return;
+        this.update(target, number, state => ({
+            ...state,
+            pending: body === undefined ? state.pending.filter(item => !same(item)) : state.pending.map(item => (same(item) ? { ...item, body } : item))
         }));
     }
 
