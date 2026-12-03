@@ -17,6 +17,7 @@ import type { AgentPullRequestChange } from '@shared/mcp';
 import { checkOpInput, findOp, opApproval, type OpSpec } from '@shared/ops';
 import type { PullRequestStack, StackPullRequest } from '@shared/pr-stack';
 import type { Plan } from '@shared/plans';
+import type { PrGroup } from '@shared/pr-groups';
 import type { Project } from '@shared/projects';
 import type { ConnectionInfo, Task, TaskSource, TaskLink } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
@@ -81,6 +82,8 @@ export interface OpsService {
     approve(request: ApprovalRequest, signal: AbortSignal): Promise<void>;
     sessions(): Promise<TerminalSession[]>;
     plans(): Promise<Plan[]>;
+    /** The PR groups in the group file. */
+    groups(): Promise<PrGroup[]>;
     automations: {
         list(): Promise<AutomationList>;
         save(value: unknown, previousId?: string): Promise<Automation>;

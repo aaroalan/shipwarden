@@ -13397,6 +13397,151 @@ button.pr-summary-cell:hover {
     margin-bottom: 12px;
 }
 
+/* The saved review of a PR group: on the page of the group and on the page of its plan. */
+.group-review-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.group-review-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.group-review-pr {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+.group-review-pr-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.group-review-pr-open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.group-review-pr-open:hover .group-review-pr-title {
+    text-decoration: underline;
+}
+
+.group-review-pr-repo,
+.group-review-pr-count {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.group-review-pr-title {
+    overflow: hidden;
+    color: var(--text-strong);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.group-review-comments {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.group-review-comment {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.group-review-comment > input[type="checkbox"] {
+    margin-top: 2px;
+}
+
+.group-review-comment-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.group-review-comment-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.group-review-place {
+    overflow: hidden;
+    color: var(--muted);
+    font-family: "JetBrains Mono", Menlo, monospace;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.group-review-line {
+    display: flex;
+    gap: 10px;
+    margin: 0;
+    padding: 4px 8px;
+    overflow-x: auto;
+    border-radius: 4px;
+    background: var(--hover);
+    font-family: "JetBrains Mono", Menlo, monospace;
+    font-size: 12px;
+}
+
+.group-review-line.removed {
+    background: var(--tone-danger-bg);
+}
+
+.group-review-line-number {
+    color: var(--muted);
+    user-select: none;
+}
+
+.group-review-comment-body > :first-child {
+    margin-top: 0;
+}
+
+.group-review-comment-body > :last-child {
+    margin-bottom: 0;
+}
+
+.group-review-tools {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+}
+
+.group-review-spacer {
+    flex: 1;
+}
+
 .add-group-dialog {
     width: min(480px, calc(100vw - 32px));
 }

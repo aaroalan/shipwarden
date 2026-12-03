@@ -156,6 +156,11 @@ order. "Duplicate as a new draft" makes a new draft with the same steps and task
 "Review the pull requests together" in the "More" menu opens the PR group of the plan. A plan that has no group yet
 gets one at this time. An agent then reviews all pull requests in one run. See [PR groups](pr-groups.md).
 
+The page of a plan with a PR group shows the "Review" card. "Review with agent" in the card starts the group review from
+the plan page. The card shows the saved review of the group: the summary, and the comments of each pull request in one
+list. You can send the comments to the agents and clear the review from the card. See
+[The review card](pr-groups.md#the-review-card).
+
 The plans are in `plans.json` in the app data folder. Deleting a project deletes its plans. Deleting a plan does not
 remove its worktrees, branches, pull requests, or tasks.
 

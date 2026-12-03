@@ -51,9 +51,31 @@ The review can take a few minutes. You can leave the page while it works.
 - The line comments for each pull request become pending comments on that pull request. Accept or remove each comment,
   then submit the review of each pull request as yourself. The pending comments stay until ShipWarden quits.
 - The summary for each pull request goes into the review text of that pull request.
-- The summary of the group shows on the page of the group, under "Last review".
+- ShipWarden saves the review in the group: the summary of the group, the summary of each pull request, and all
+  comments. The "Review" card on the page of the group and on the page of its plan shows it. The review stays when you
+  leave the page and when ShipWarden quits. A new review replaces it.
 - A pull request with new commits since the last review shows "Changed". Select "Review with agent" again to review the
   new commits.
+
+### The review card
+
+The "Review" card shows the summary of the group. Under it, each pull request with a summary or comments has a part with
+its summary and its comments. Each comment shows its file and line, the line of code, and the text. A note that is not
+on a changed line shows "General". Select the title of a pull request to open it.
+
+- Send comments to the agents: select the comments, then select "Send to agents". The agent in the worktree of each pull
+  request gets only the comments of that pull request, in one prompt. A pull request without a worktree gets a new
+  worktree. "Commit and push" tells the agents to push their changes. A comment that an agent got shows "Sent", and
+  starts unselected the next time.
+- "All" selects or clears all comments.
+- "Clear review" removes the review from the group: the summary and all comments. The agent comments that wait in the
+  review of each pull request also go, as with "Clear agent review" on one pull request. Your own comments stay.
+
+A review that an older version of ShipWarden made has no saved comments. Review the group again to see them in the card.
+
+`shipwarden group review get <group>`, `group review send <group>`, and `group review clear <group>` do the same from
+a terminal. The MCP tools are `group_review_get`, `group_review_send`, and `group_review_clear`. A `<group>` is the ID or
+the name of the group, or the ID or the title of its plan.
 
 ## The stack of a pull request
 

@@ -37,13 +37,11 @@ import { cancelGroupReview, dismissGroupError, removeGroup, runGroupReview, upda
 import { alertDialog, confirmDialog } from './ConfirmDialog';
 import { EmptyState } from './EmptyState';
 import { PromptAgentsCard, type PromptTarget } from './PromptAgentsCard';
-import { Markdown } from './Markdown';
+import { GROUP_REVIEW_TITLE, GroupReviewCard } from './GroupReviewCard';
 import { StateBadge } from './PullRequestParts';
 import { Button, Card, CardBody, CardFooter, CardHeader, Chip, type ChipTone, Field, IconButton, Input, PageHeader, SplitButton, TextArea } from './ui';
 import { STRICTNESS_MENU_TITLE, strictnessMenuItems, strictnessTitle } from './review-strictness-menu';
 import { useReorder } from './use-reorder';
-
-const GROUP_REVIEW_TITLE = 'The agent reads all pull requests of the group together. It does not change files and posts nothing.';
 
 interface Props {
     groupId: string;
@@ -56,7 +54,7 @@ interface Props {
 /**
  * The page of a PR group in the Review view. The user names the group, writes a note for the agent, and adds pull
  * requests from any repository. "Review with agent" reads all pull requests in one run. The comments of the agent go to
- * the review of each pull request, and the page shows the summary of the group.
+ * the review of each pull request. The page shows the saved review: the summary and all comments in one list.
  */
 export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan }: Props) {
     const group = useGroup(groupId);
@@ -129,7 +127,7 @@ export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan
                             <span>
                                 {run.stage === 'load'
                                     ? 'Loading the pull requests…'
-                                    : `The agent reads ${pluralize(group.pullRequests.length, 'pull request')}. This can take a few minutes. You can leave this page.`}
+                                    : `The agent is reading ${pluralize(group.pullRequests.length, 'pull request')}. This can take a few minutes. You can leave this page.`}
                             </span>
                             <Button variant="link" onClick={() => cancelGroupReview(group.id)}>
                                 Cancel
@@ -148,7 +146,7 @@ export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan
                         <div className="flow-main">
                             <PullRequestList group={group} onOpen={onOpenPullRequest} />
                             <GroupPromptAgents group={group} />
-                            {group.lastReview && <LastReview group={group} />}
+                            <GroupReviewCard group={group} onOpenPullRequest={onOpenPullRequest} />
                         </div>
                         <aside className="flow-side">
                             <StackCard group={group} />
@@ -406,28 +404,6 @@ function GroupPromptAgents({ group }: { group: PrGroup }) {
             draftKey={`group:${group.id}`}
             onSend={(keys, prompt, push) => promptGroupAgents(group, keys, prompt, push)}
         />
-    );
-}
-
-/** The summary of the last group review. */
-function LastReview({ group }: { group: PrGroup }) {
-    const review = group.lastReview;
-    if (!review) return null;
-    return (
-        <Card as="section">
-            <CardHeader title="Last review" description={`${review.agent || 'The agent'} · ${formatAgo(new Date(review.at).toISOString())}`} />
-            <CardBody>
-                {review.summary ? (
-                    <Markdown className="review-group-summary" text={review.summary} />
-                ) : (
-                    <p className="flow-field-note">The agent wrote no summary.</p>
-                )}
-                <p className="flow-field-note">
-                    The comments for each pull request are pending in your review of that pull request. Open a pull request to accept or remove them, then
-                    submit the review. The pending comments stay until ShipWarden quits.
-                </p>
-            </CardBody>
-        </Card>
     );
 }
 

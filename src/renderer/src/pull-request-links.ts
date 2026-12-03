@@ -50,6 +50,15 @@ export function openPullRequestLink(url: string, click: ClickModifiers): boolean
 }
 
 /**
+ * Opens a pull request in the Review view of ShipWarden. Without a review provider, `url` opens in the default browser.
+ * Without `url`, nothing opens then.
+ */
+export function openPullRequest(repo: RepoRef, number: number, url?: string): void {
+    if (pullRequestOpener) pullRequestOpener(repo, number, 'overview');
+    else if (url) openLink(url);
+}
+
+/**
  * Opens a pull request address in the Review view of ShipWarden, on the given tab. Without a review provider, or for
  * an address that is not a pull request, the address opens in the default browser.
  */

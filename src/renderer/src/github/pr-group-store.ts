@@ -1,10 +1,22 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ReviewPromptInput } from '@shared/agent-review';
-import { groupReviewPrompt, parseGroupReview, prKey, type GroupReviewCounts, type PrGroup } from '@shared/pr-groups';
+import {
+    groupReviewComments,
+    groupReviewPrompt,
+    parseGroupReview,
+    prKey,
+    reviewCommentsPrompt,
+    selectReviewComments,
+    withCommentsSent,
+    type GroupReviewComment,
+    type GroupReviewCounts,
+    type PrGroup
+} from '@shared/pr-groups';
 import type { ReviewStrictness } from '@shared/review-strictness';
 import { keyRoots, queryClient } from '../query-client';
 import { errorText } from '../util';
+import { promptGroupAgents, type BatchSendResult } from './pr-group-agents';
 import { pullRequestQuery, reviewStore } from './review-store';
 import { defaultReviewStrictness } from './review-strictness';
 
@@ -169,12 +181,19 @@ export async function runGroupReview(groupId: string, strictness?: ReviewStrictn
         );
         const heads: Record<string, string> = {};
         const counts: Record<string, GroupReviewCounts> = {};
+        const summaries: Record<string, string> = {};
         for (const { item, pr, key } of loaded) {
             heads[key] = pr.headRefOid;
             const review = parsed.reviews.get(key);
             counts[key] = { comments: review?.comments.length ?? 0, notes: review?.unplaced.length ?? 0 };
+            if (review?.summary) summaries[key] = review.summary;
             if (review) reviewStore.applyAgentReview(item.repo, item.number, review, result.agent);
         }
+        // The group file keeps the comments, so the review stays after the page closes and after a restart.
+        const comments = groupReviewComments(
+            loaded.map(({ key }) => key),
+            parsed.reviews
+        );
         await updateGroup(groupId, current => ({
             ...current,
             // The titles can change. The list shows the newest titles before the pull requests load.
@@ -182,7 +201,7 @@ export async function runGroupReview(groupId: string, strictness?: ReviewStrictn
                 const found = loaded.find(entry => entry.key === prKey(item));
                 return found ? { ...item, title: found.pr.title } : item;
             }),
-            lastReview: { at: Date.now(), agent: result.agent, summary: parsed.summary, heads, counts }
+            lastReview: { at: Date.now(), agent: result.agent, summary: parsed.summary, heads, counts, summaries, comments }
         }));
         setRun(groupId, IDLE);
     } catch (error) {
@@ -202,4 +221,50 @@ export function cancelGroupReview(groupId: string): void {
 /** Hides the error of the last review of a group. */
 export function dismissGroupError(groupId: string): void {
     if (runOf(groupId).status === 'error') setRun(groupId, IDLE);
+}
+
+/**
+ * Removes the last review of a group: its summary and its saved comments. The agent review comments that wait in the
+ * review of each pull request of the group also go, as for "Clear agent review" of one pull request. The comments of
+ * the user stay. A review that runs continues.
+ */
+export async function clearGroupReview(groupId: string): Promise<void> {
+    const group = cachedGroup(groupId);
+    if (!group) throw new Error('The group does not exist anymore.');
+    for (const pr of group.pullRequests) reviewStore.clearAgentReview(pr.repo, pr.number);
+    await updateGroup(groupId, ({ lastReview: _removed, ...rest }) => rest);
+}
+
+/** The result of `sendGroupReviewComments`. */
+export interface GroupCommentsSendResult {
+    /** The result for each pull request that got comments. */
+    results: BatchSendResult[];
+    /** The IDs of the comments that an agent got. */
+    sent: string[];
+}
+
+/**
+ * Sends comments of the last review of a group to the agents of their pull requests. Each agent gets only the comments
+ * of its pull request, in one prompt. A pull request without a worktree gets a new worktree. Without IDs, all comments
+ * that the user did not send yet go. The review marks each comment that an agent got as sent.
+ */
+export async function sendGroupReviewComments(groupId: string, ids?: readonly string[], push = true): Promise<GroupCommentsSendResult> {
+    const group = cachedGroup(groupId);
+    if (!group) throw new Error('The group does not exist anymore.');
+    if (!group.lastReview) throw new Error(`The group "${group.name}" has no review. Review it with the agent first.`);
+    const comments = selectReviewComments(group.lastReview, ids);
+    if (comments.length === 0) throw new Error('No comment is left to send. Select the comments to send again.');
+    const byKey = new Map<string, GroupReviewComment[]>();
+    for (const comment of comments) byKey.set(comment.key, [...(byKey.get(comment.key) ?? []), comment]);
+    const missing = [...byKey.keys()].filter(key => !group.pullRequests.some(pr => prKey(pr) === key));
+    if (missing.length) throw new Error(`The group has no pull request ${missing.join(', ')} now. Review the group again.`);
+    const results = await promptGroupAgents(group, [...byKey.keys()], key => reviewCommentsPrompt(byKey.get(key) ?? []), push);
+    const sentKeys = new Set(results.filter(item => !item.error).map(item => item.key));
+    const sent = comments.filter(comment => sentKeys.has(comment.key)).map(comment => comment.id);
+    if (sent.length) {
+        const now = Date.now();
+        const idSet = new Set(sent);
+        await updateGroup(groupId, current => (current.lastReview ? { ...current, lastReview: withCommentsSent(current.lastReview, idSet, now) } : current));
+    }
+    return { results, sent };
 }

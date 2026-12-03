@@ -68,6 +68,13 @@ const STEP: OpParam = {
     positional: true,
     description: 'The step: its ID, its number (1 is the first step), or its title.'
 };
+const GROUP: OpParam = {
+    name: 'group',
+    type: 'string',
+    required: true,
+    positional: true,
+    description: 'The PR group: its ID, its name, or the ID or the title of its plan.'
+};
 const AUTOMATION: OpParam = { name: 'automation', type: 'string', required: true, positional: true, description: 'The automation: its ID or its name.' };
 const PR_NUMBER: OpParam = {
     name: 'number',
@@ -355,6 +362,40 @@ export const OPS: readonly OpSpec[] = [
         description: 'Skips a step. The plan then starts the next step.',
         kind: 'write',
         params: [PLAN, STEP]
+    },
+
+    /* PR groups ------------------------------------------------------------------------------------------------------- */
+    {
+        name: 'group.review.get',
+        title: 'Get the review of a PR group',
+        description:
+            'Returns the last agent review of a PR group: the summary, and the summary and the comments of each pull request. Each comment has an ID. A plan with pull requests has a PR group.',
+        kind: 'read',
+        params: [GROUP]
+    },
+    {
+        name: 'group.review.send',
+        title: 'Send review comments to the agents',
+        description:
+            'Sends comments of the last review of a PR group to the agents of their pull requests. Each agent gets only the comments of its pull request. A pull request without a worktree gets a new worktree. The comments that an agent gets are marked as sent.',
+        kind: 'write',
+        params: [
+            GROUP,
+            {
+                name: 'comments',
+                type: 'strings',
+                description: 'The IDs of the comments, from group.review.get. Without it, all comments that are not sent go.'
+            },
+            { name: 'push', type: 'boolean', description: 'True: the agents commit and push their changes. The default is true.' }
+        ]
+    },
+    {
+        name: 'group.review.clear',
+        title: 'Clear the review of a PR group',
+        description:
+            'Removes the last review of a PR group: its summary and all its comments. The agent comments that wait in the review of each pull request also go. The comments of the user stay.',
+        kind: 'confirm',
+        params: [GROUP]
     },
 
     /* Automations ------------------------------------------------------------------------------------------------------ */

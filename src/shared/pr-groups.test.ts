@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import type { ParsedReview } from './agent-review';
 import {
     changedSinceReview,
+    commentPlace,
+    findGroup,
+    groupReviewComments,
+    reviewCommentsPrompt,
+    selectReviewComments,
+    withCommentsSent,
+    type GroupReviewResult,
+    type PrGroup,
     groupFolderNote,
     groupReviewPrompt,
     groupSize,
@@ -189,5 +198,94 @@ describe('parseGroupReview', () => {
 
     it('uses all of an answer that is not JSON as the summary', () => {
         expect(parseGroupReview('plain text', [])).toEqual({ summary: 'plain text', reviews: new Map() });
+    });
+});
+
+describe('saved group review comments', () => {
+    const review = (change: Partial<GroupReviewResult> = {}): GroupReviewResult => ({
+        at: 5,
+        agent: 'Claude Code',
+        summary: '',
+        heads: {},
+        counts: {},
+        comments: [
+            { id: 'c1', key: 'octo/api#1', path: 'a.ts', line: 3, side: 'RIGHT', lineText: 'x()', body: 'Fix x.' },
+            { id: 'c2', key: 'octo/web#2', body: 'General note.', sentAt: 4 }
+        ],
+        ...change
+    });
+
+    it('makes the comments of each pull request in the order of the keys, with the notes last', () => {
+        const parsed = (path: string): ParsedReview => ({
+            summary: 's',
+            comments: [{ path, line: 4, startLine: 2, side: 'LEFT', body: 'Line.', lineText: 'old', fromAgent: true, fromReview: true, needsDecision: true }],
+            unplaced: ['- `b.ts` line 9: One\n  two']
+        });
+        const reviews = new Map([
+            ['octo/web#2', parsed('w.ts')],
+            ['octo/api#1', parsed('a.ts')]
+        ]);
+        const comments = groupReviewComments(['octo/api#1', 'octo/web#2', 'octo/x#3'], reviews);
+        expect(comments.map(comment => [comment.id, comment.key, comment.path])).toEqual([
+            ['c1', 'octo/api#1', 'a.ts'],
+            ['c2', 'octo/api#1', undefined],
+            ['c3', 'octo/web#2', 'w.ts'],
+            ['c4', 'octo/web#2', undefined]
+        ]);
+        expect(comments[0]).toEqual({ id: 'c1', key: 'octo/api#1', path: 'a.ts', line: 4, startLine: 2, side: 'LEFT', lineText: 'old', body: 'Line.' });
+        expect(comments[1].body).toBe('`b.ts` line 9: One\ntwo');
+    });
+
+    it('keeps the comments in the group file, and drops the wrong ones', () => {
+        const group = normalizeGroup({
+            id: 'g1',
+            lastReview: {
+                ...review(),
+                summaries: { 'octo/api#1': 'Good.', bad: 3 },
+                comments: [
+                    ...(review().comments ?? []),
+                    { id: 'c1', key: 'octo/api#1', body: 'Same ID.' },
+                    { id: 'c3', key: 'octo/api#1', body: '  ' },
+                    { id: 'c4', key: 'octo/api#1', line: 3, body: 'No path, so no line.' }
+                ]
+            }
+        });
+        expect(group?.lastReview?.summaries).toEqual({ 'octo/api#1': 'Good.' });
+        expect(group?.lastReview?.comments).toEqual([...(review().comments ?? []), { id: 'c4', key: 'octo/api#1', body: 'No path, so no line.' }]);
+        // A review of an older version has no comments. It stays without them.
+        expect(normalizeGroup({ id: 'g1', lastReview: { at: 5 } })?.lastReview?.comments).toBeUndefined();
+    });
+
+    it('selects the comments that are not sent, or the comments of the IDs', () => {
+        expect(selectReviewComments(review()).map(comment => comment.id)).toEqual(['c1']);
+        expect(selectReviewComments(review(), ['c2', 'c2']).map(comment => comment.id)).toEqual(['c2']);
+        expect(() => selectReviewComments(review(), ['c9'])).toThrow('The review has no comment c9. Its comments are: c1, c2.');
+    });
+
+    it('marks the sent comments', () => {
+        const sent = withCommentsSent(review(), new Set(['c1']), 9);
+        expect(sent.comments?.map(comment => comment.sentAt)).toEqual([9, 4]);
+    });
+
+    it('writes the place of a comment, and a prompt with each comment', () => {
+        expect(commentPlace({ path: 'a.ts', line: 3, startLine: 1 })).toBe('a.ts:1-3');
+        expect(commentPlace({})).toBe('General');
+        const prompt = reviewCommentsPrompt(review().comments ?? []);
+        expect(prompt).toContain('found 2 problems in this pull request');
+        expect(prompt).toContain('1. `a.ts:3`\n   The line: `x()`\n\n   Fix x.');
+        expect(prompt).toContain('2. General\n\n   General note.');
+    });
+
+    it('finds a group by its ID, its plan, or its name', () => {
+        const groups: PrGroup[] = [
+            { ...newGroup(1, 'Login'), id: 'g1', planId: 'p1' },
+            { ...newGroup(1, 'Other'), id: 'g2' },
+            { ...newGroup(1, 'other'), id: 'g3' }
+        ];
+        expect((findGroup(groups, 'g1') as PrGroup).id).toBe('g1');
+        expect((findGroup(groups, 'p1') as PrGroup).id).toBe('g1');
+        expect((findGroup(groups, ' login ') as PrGroup).id).toBe('g1');
+        expect(findGroup(groups, 'OTHER')).toHaveLength(2);
+        expect(findGroup(groups, 'none')).toBeUndefined();
     });
 });

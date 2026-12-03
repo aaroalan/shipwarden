@@ -4,12 +4,14 @@ import { branchMatches, manualTarget } from '@shared/automations';
 import type { CliPageRequest, CliPageResult } from '@shared/cli';
 import { applyPlanEdit } from '@shared/plan-edits';
 import { normalizePlan } from '@shared/plans';
+import { pluralize } from '@shared/format';
 import { taskPrompt } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
 import type { CreatedWorktree, Worktree } from '@shared/worktrees';
 import { automationListQuery } from '../automations/automation-queries';
 import { automationEngine } from '../automations/engine';
 import { branchSummariesQuery } from '../github/use-branch-status';
+import { clearGroupReview, loadGroups, sendGroupReviewComments } from '../github/pr-group-store';
 import { cachedPlan, createPlan, removePlan, updatePlan } from '../plans/plan-queries';
 import { planRunner } from '../plans/plan-runner';
 import { queryClient } from '../query-client';
@@ -120,7 +122,25 @@ export async function runCliRequest(
         case 'plan.resume':
         case 'plan.step':
             return runPlanRequest(request);
+        case 'group.review.send':
+        case 'group.review.clear':
+            return runGroupRequest(request);
     }
+}
+
+/** Runs a PR group action of the CLI or the MCP server with the same functions as the review card of the group. */
+async function runGroupRequest(request: Extract<CliPageRequest, { action: `group.${string}` }>): Promise<CliPageResult> {
+    // The group of the main process must be in the cache. A page that did not open the Review view did not load it yet.
+    await loadGroups();
+    if (request.action === 'group.review.clear') {
+        await clearGroupReview(request.groupId);
+        return { message: 'Cleared the review of the PR group.' };
+    }
+    const { results, sent } = await sendGroupReviewComments(request.groupId, request.commentIds, request.push);
+    const failed = results.filter(item => item.error);
+    const lines = [`${pluralize(results.length - failed.length, 'agent')} got ${pluralize(sent.length, 'comment')}.`];
+    for (const item of failed) lines.push(`${item.key}: ${item.error}`);
+    return { message: lines.join('\n'), sent, results };
 }
 
 async function stopAgents(sessionIds: readonly string[], actions: CliBridgeActions): Promise<CliPageResult> {
