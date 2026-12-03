@@ -387,6 +387,25 @@ export const OPS: readonly OpSpec[] = [
                 type: 'strings',
                 description: 'The IDs of the comments, from group.review.get. Without it, all comments that are not sent go.'
             },
+            { name: 'push', type: 'boolean', description: 'True: the agents commit and push their changes. The default is true.' },
+            { name: 'prompt', type: 'string', description: 'More instructions for each agent. Each agent gets them after the comments of its pull request.' }
+        ]
+    },
+    {
+        name: 'group.prompt',
+        title: 'Prompt the agents of a PR group',
+        description:
+            'Sends one prompt to the agents of pull requests of a PR group. The agent in the worktree of the head branch of each pull request gets the prompt and the list of the pull requests of the group. A pull request without a worktree gets a new worktree. To send review comments, use group.review.send.',
+        kind: 'write',
+        params: [
+            GROUP,
+            { name: 'prompt', type: 'string', required: true, positional: true, description: 'The prompt for the agents.' },
+            {
+                name: 'pullRequests',
+                type: 'strings',
+                description:
+                    'The pull requests that get the prompt: numbers ("12") or keys ("octo/api#12"). Without it, all pull requests of the group get the prompt. A pull request that is not open gets an error in the result.'
+            },
             { name: 'push', type: 'boolean', description: 'True: the agents commit and push their changes. The default is true.' }
         ]
     },

@@ -1,3 +1,4 @@
+import { MAX_BATCH_PROMPT } from '@shared/batch-prompt';
 import type { CliResult } from '@shared/cli';
 import { formatAgo, pluralize } from '@shared/format';
 import { repoLabel } from '@shared/github';
@@ -5,6 +6,7 @@ import { findPlan } from '@shared/plan-edits';
 import {
     commentPlace,
     findGroup,
+    groupPullRequestKeys,
     prKey,
     reviewComment,
     selectReviewComments,
@@ -105,13 +107,39 @@ export const GROUP_OPS: Record<string, OpHandler> = {
         await call.approve(
             `Send ${pluralize(comments.length, 'comment')} of the review of "${clip(group.name, 80)}" to the agents of ${pluralize(keys.length, 'pull request')}: ${keys.join(', ')}`
         );
+        const prompt = call.text('prompt')?.trim();
+        if (prompt && prompt.length > MAX_BATCH_PROMPT)
+            throw new CliError('badRequest', `The prompt is too long. The maximum is ${MAX_BATCH_PROMPT} characters.`);
         const result = await call.page({
             action: 'group.review.send',
             groupId: group.id,
             commentIds: comments.map(comment => comment.id),
-            push: call.flag('push') ?? true
+            push: call.flag('push') ?? true,
+            ...(prompt ? { prompt } : {})
         });
         const output: CliResult = { message: result.message, sent: result.sent ?? [], results: result.results ?? [] };
+        return output;
+    },
+
+    'group.prompt': async call => {
+        const group = await groupOf(call);
+        const prompt = call.text('prompt')?.trim() ?? '';
+        if (!prompt) throw new CliError('badRequest', 'The prompt is empty. Write the prompt for the agents.');
+        if (prompt.length > MAX_BATCH_PROMPT) throw new CliError('badRequest', `The prompt is too long. The maximum is ${MAX_BATCH_PROMPT} characters.`);
+        if (group.pullRequests.length === 0) throw new CliError('badRequest', `The PR group "${group.name}" has no pull requests.`);
+        const raw = call.input.pullRequests;
+        const values = Array.isArray(raw) ? raw.filter((value): value is string => typeof value === 'string' && !!value.trim()) : [];
+        let keys: string[];
+        try {
+            keys = values.length > 0 ? groupPullRequestKeys(group, values) : group.pullRequests.map(prKey);
+        } catch (error) {
+            throw new CliError('badRequest', error instanceof Error ? error.message : String(error));
+        }
+        await call.approve(
+            `Send a prompt to the agents of ${pluralize(keys.length, 'pull request')} of "${clip(group.name, 80)}" (${keys.join(', ')}): ${clip(prompt, 200)}`
+        );
+        const result = await call.page({ action: 'group.prompt', groupId: group.id, keys, prompt, push: call.flag('push') ?? true });
+        const output: CliResult = { message: result.message, results: result.results ?? [] };
         return output;
     },
 

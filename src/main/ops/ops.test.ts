@@ -472,6 +472,31 @@ describe('the PR group operations', () => {
         expect(pages).toEqual([{ action: 'group.review.send', groupId: 'g1', commentIds: ['c2'], push: false }]);
     });
 
+    it('sends a prompt with the comments', async () => {
+        const { run, pages } = setup();
+        await run('group.review.send', { group: 'g1', comments: ['c2'], prompt: '  Run the tests too. ' });
+        expect(pages).toEqual([{ action: 'group.review.send', groupId: 'g1', commentIds: ['c2'], push: true, prompt: 'Run the tests too.' }]);
+    });
+
+    it('prompts the agents of all pull requests, or of the selected ones', async () => {
+        const { run, pages, approvals } = setup();
+        await run('group.prompt', { group: 'g1', prompt: 'Rename id to userId.' });
+        expect(approvals[0]).toMatchObject({ tool: 'group.prompt' });
+        expect(approvals[0].summary).toContain('2 pull requests');
+        await run('group.prompt', { group: 'g1', prompt: 'Fix it.', pullRequests: ['3'], push: false });
+        expect(pages).toEqual([
+            { action: 'group.prompt', groupId: 'g1', keys: ['o/app#7', 'o/api#3'], prompt: 'Rename id to userId.', push: true },
+            { action: 'group.prompt', groupId: 'g1', keys: ['o/api#3'], prompt: 'Fix it.', push: false }
+        ]);
+    });
+
+    it('refuses an empty prompt or a wrong pull request before the approval', async () => {
+        const { run, approvals } = setup();
+        await expect(run('group.prompt', { group: 'g1', prompt: '  ' })).rejects.toThrow('The prompt is empty.');
+        await expect(run('group.prompt', { group: 'g1', prompt: 'x', pullRequests: ['9'] })).rejects.toThrow('Its pull requests are: o/app#7, o/api#3.');
+        expect(approvals).toEqual([]);
+    });
+
     it('changes the text of a comment after the approval, and refuses a wrong ID or an empty text first', async () => {
         const { run, pages, approvals } = setup();
         await expect(run('group.review.comment.edit', { group: 'g1', comment: 'c9', body: 'x' })).rejects.toThrow('Its comments are: c1, c2, c3.');

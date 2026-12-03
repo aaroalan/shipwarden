@@ -2,11 +2,11 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ReviewPromptInput } from '@shared/agent-review';
 import {
+    groupAgentRequest,
     groupReviewComments,
     groupReviewPrompt,
     parseGroupReview,
     prKey,
-    reviewCommentsPrompt,
     selectReviewComments,
     reviewComment,
     withCommentsSent,
@@ -17,6 +17,7 @@ import {
     type PrGroup
 } from '@shared/pr-groups';
 import type { ReviewStrictness } from '@shared/review-strictness';
+import { MAX_BATCH_PROMPT } from '@shared/batch-prompt';
 import { keyRoots, queryClient } from '../query-client';
 import { errorText } from '../util';
 import { promptGroupAgents, type BatchSendResult } from './pr-group-agents';
@@ -265,30 +266,52 @@ export async function editGroupReviewComment(groupId: string, id: string, body: 
     }
 }
 
-/** The result of `sendGroupReviewComments`. */
+/** The result of `sendToGroupAgents` and `sendGroupReviewComments`. */
 export interface GroupCommentsSendResult {
-    /** The result for each pull request that got comments. */
+    /** The result for each pull request that got a request. */
     results: BatchSendResult[];
     /** The IDs of the comments that an agent got. */
     sent: string[];
 }
 
+/** What `sendToGroupAgents` sends. */
+export interface GroupAgentsSend {
+    /** The pull requests, by `prKey`, that get the prompt. The pull requests of the comments also get a request. */
+    keys?: readonly string[];
+    /** The IDs of the review comments to send. Each agent gets only the comments of its pull request. */
+    commentIds?: readonly string[];
+    /** More instructions for each agent, after the comments of its pull request. */
+    prompt?: string;
+    /** True: the agents commit and push their changes. */
+    push: boolean;
+}
+
 /**
- * Sends comments of the last review of a group to the agents of their pull requests. Each agent gets only the comments
- * of its pull request, in one prompt. A pull request without a worktree gets a new worktree. Without IDs, all comments
- * that the user did not send yet go. The review marks each comment that an agent got as sent.
+ * Sends one request to the agent of each pull request: the selected review comments of its pull request, and the
+ * prompt. A pull request without a worktree gets a new worktree. The review marks each comment that an agent got as
+ * sent. Throws an error before it sends, when a pull request would get an empty request.
  */
-export async function sendGroupReviewComments(groupId: string, ids?: readonly string[], push = true): Promise<GroupCommentsSendResult> {
+export async function sendToGroupAgents(groupId: string, request: GroupAgentsSend): Promise<GroupCommentsSendResult> {
     const group = cachedGroup(groupId);
     if (!group) throw new Error('The group does not exist anymore.');
-    if (!group.lastReview) throw new Error(`The group "${group.name}" has no review. Review it with the agent first.`);
-    const comments = selectReviewComments(group.lastReview, ids);
-    if (comments.length === 0) throw new Error('No comment is left to send. Select the comments to send again.');
+    const prompt = request.prompt?.trim() ?? '';
+    if (prompt.length > MAX_BATCH_PROMPT) throw new Error(`The prompt is too long. The maximum is ${MAX_BATCH_PROMPT} characters.`);
+    const ids = request.commentIds ?? [];
+    if (ids.length > 0 && !group.lastReview) throw new Error(`The group "${group.name}" has no review. Review it with the agent first.`);
+    const comments = ids.length > 0 && group.lastReview ? selectReviewComments(group.lastReview, ids) : [];
     const byKey = new Map<string, GroupReviewComment[]>();
     for (const comment of comments) byKey.set(comment.key, [...(byKey.get(comment.key) ?? []), comment]);
-    const missing = [...byKey.keys()].filter(key => !group.pullRequests.some(pr => prKey(pr) === key));
-    if (missing.length) throw new Error(`The group has no pull request ${missing.join(', ')} now. Review the group again.`);
-    const results = await promptGroupAgents(group, [...byKey.keys()], key => reviewCommentsPrompt(byKey.get(key) ?? []), push);
+    const targets = [...new Set([...(request.keys ?? []), ...byKey.keys()])];
+    if (targets.length === 0) throw new Error('Select a pull request, or a comment of the review.');
+    const missing = targets.filter(key => !group.pullRequests.some(pr => prKey(pr) === key));
+    if (missing.length) throw new Error(`The group has no pull request ${missing.join(', ')} now.`);
+    const empty = targets.filter(key => !byKey.has(key));
+    if (empty.length > 0 && !prompt) {
+        throw new Error(`Write a prompt for ${empty.join(', ')}, or select a comment of ${empty.length === 1 ? 'that pull request' : 'these pull requests'}.`);
+    }
+    // Without comments, all agents get the same request. With comments, each agent gets its own request.
+    const text = comments.length === 0 ? prompt : (key: string) => groupAgentRequest(byKey.get(key) ?? [], prompt);
+    const results = await promptGroupAgents(group, targets, text, request.push);
     const sentKeys = new Set(results.filter(item => !item.error).map(item => item.key));
     const sent = comments.filter(comment => sentKeys.has(comment.key)).map(comment => comment.id);
     if (sent.length) {
@@ -297,4 +320,18 @@ export async function sendGroupReviewComments(groupId: string, ids?: readonly st
         await updateGroup(groupId, current => (current.lastReview ? { ...current, lastReview: withCommentsSent(current.lastReview, idSet, now) } : current));
     }
     return { results, sent };
+}
+
+/**
+ * Sends comments of the last review of a group to the agents of their pull requests. Each agent gets only the comments
+ * of its pull request, in one prompt, and then the prompt of the user. Without IDs, all comments that the user did not
+ * send yet go.
+ */
+export async function sendGroupReviewComments(groupId: string, ids?: readonly string[], push = true, prompt?: string): Promise<GroupCommentsSendResult> {
+    const group = cachedGroup(groupId);
+    if (!group) throw new Error('The group does not exist anymore.');
+    if (!group.lastReview) throw new Error(`The group "${group.name}" has no review. Review it with the agent first.`);
+    const comments = selectReviewComments(group.lastReview, ids);
+    if (comments.length === 0) throw new Error('No comment is left to send. Select the comments to send again.');
+    return sendToGroupAgents(groupId, { commentIds: comments.map(comment => comment.id), prompt, push });
 }

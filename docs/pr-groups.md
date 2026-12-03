@@ -23,8 +23,8 @@ On the page of the group:
 - A group from a plan shows the plan under "Details". Select it to open the plan.
 - Paste the link of a pull request, or write `owner/name#12`, and select "Add".
 - Write a note for the agent, for example the merge order, or how the pull requests depend on each other.
-- The agent gets the pull requests in the order of the list. It runs in the copy of the first pull request. Use the
-  arrows on a row to move a pull request up or down.
+- The agent gets the pull requests in the order of the list. It runs in the copy of the first pull request. Drag a row
+  to move a pull request up or down.
 
 ## Review the group
 
@@ -57,31 +57,63 @@ The review can take a few minutes. You can leave the page while it works.
 - A pull request with new commits since the last review shows "Changed". Select "Review with agent" again to review the
   new commits.
 
-### The review card
+### The page of the group
 
-The "Review" card shows the summary of the group. The summary and the comments of each pull request show inline, under
-the row of the pull request in the "Pull requests" card. Each comment shows its file and line, the line of code, and the
-text. A note that is not on a changed line shows "General". The part under a row starts open when a comment of the pull
-request did not go to an agent. Select "Group review" in the row to open or close it.
+The page of the group has these parts, from the top:
 
-The comments of a pull request that is not in the group now show in the "Review" card.
+- "Agent review": the agent, the age of the review, and the summary of the group. A chip shows "No blocking problems",
+  or the count of the "Must fix" comments and their pull requests. A second chip shows the count of the concerns. The
+  comments of a pull request that is not in the group now also show here. "Clear review" removes the review.
+- "Pull requests": a card for each repository, in the merge order. The number in the circle is the place of the pull
+  request in the merge order. A merged pull request shows a check mark. The card of a repository shows the count of the
+  pull requests, and the merged ones and the drafts. The stack actions show on the card of the repository of the stack.
+- The field that adds a pull request.
+- "Prompt the agents": sends the selected comments and your instructions to the agents.
 
-Select the comments in the rows, then send them from the "Review" card. The rows and the card use the same selection.
+The count of the comments in a row ("2 comments" or "No comments") opens or closes the review of the pull request: its
+summary and its comments. The review starts open when a comment of the pull request did not go to an agent.
 
-- Send comments to the agents: select the comments, then select "Send to agents". The agent in the worktree of each pull
-  request gets only the comments of that pull request, in one prompt. A pull request without a worktree gets a new
-  worktree. "Commit and push" tells the agents to push their changes. A comment that an agent got shows "Sent", and
-  starts unselected the next time.
-- "All" selects or clears all comments.
-- Change a comment: point to it and select the pencil. Change the text, then select "Save" or press ⌘↩. The comment
-  shows "Edited". A sent comment becomes not sent, because the agent did not get the new text. The agent comment that
-  waits in the review of the pull request gets the same text, if you did not change it there.
-- Remove a comment: point to it and select the trash icon. The agent comment that waits in the review of the pull
-  request also goes.
-- "Clear review" removes the review from the group: the summary and all comments. The agent comments that wait in the
-  review of each pull request also go, as with "Clear agent review" on one pull request. Your own comments stay.
+Each comment shows as a card: the category (for example "Concern"), the file and the line, the line of code, and the
+text. A note that is not on a changed line shows "General".
 
-A review that an older version of ShipWarden made has no saved comments. Review the group again to see them in the card.
+- "Send to agent" selects the comment for "Prompt the agents". A comment that an agent got shows "Sent", and starts
+  unselected the next time.
+- "Edit" changes the text. Select "Save" or press ⌘↩. The comment shows "Edited". A sent comment becomes not sent,
+  because the agent did not get the new text. The agent comment that waits in the review of the pull request gets the
+  same text, if you did not change it there.
+- "Remove" removes the comment. The agent comment that waits in the review of the pull request also goes.
+- "Open in diff" opens the pull request at the file and the line of the comment.
+
+"Prompt the agents" sends one request to the agent of each pull request in "To":
+
+- "To" starts with the open pull requests of the selected comments. When no comment is selected, "To" has all open pull
+  requests. Select × on a pull request to remove it, or "Add" to add one.
+- "With" shows the count of the selected comments of these pull requests. Each agent gets only the comments of its own
+  pull request.
+- Write more instructions in the text field. Each agent gets them after its comments. Without comments, the
+  instructions are the full request, and all agents get the same request.
+- "Commit and push" tells the agents to push their changes. Select "Send to agent", or press ⌘ Enter.
+
+The agent in the worktree of the head branch of each pull request gets the request. A pull request without a worktree
+gets a new worktree. A merged or closed pull request cannot get it.
+
+The page of a plan shows the same comments under its steps, and a "Review" card that sends the selected comments.
+
+### The agents
+
+After you send the comments, each agent works in the worktree of its pull request. The page of the group shows the
+work of all agents, so you do not have to open each worktree. Under the row of each pull request, "Agent" shows:
+
+- The state of the agent: "Working", "Needs input", "Done", or "Ready".
+- What the agent does now, for example "Editing App.tsx", or the question that it asks.
+- When the agent is done, its last message. A long message shows its first lines. Select "Show all" to read all of it.
+- "Open" shows the terminal of the agent under the page. You can type to the agent there and stay on the page.
+
+When more than one agent runs in the worktree, the row shows the agent that changed its state last. A pull request
+without a worktree, or a worktree without an agent, shows no "Agent" line. The same line shows for the agents of "Prompt
+the agents". `shipwarden agent list` and the MCP tool `agent_list` give the state of the agents from a terminal.
+
+A review that an older version of ShipWarden made has no saved comments. Review the group again to see them.
 
 `shipwarden group review get <group>`, `group review send <group>`, `group review comment edit <group> <comment> <body>`,
 `group review comment remove <group> <comment>`, and `group review clear <group>` do the same from a terminal. The MCP
@@ -112,8 +144,9 @@ Only GitHub has stacks. `shipwarden pr stack [number]` and the MCP tool `pr_stac
 
 ## Stack actions
 
-The group of a plan that stacks its steps has a "Stack" card with two actions. The card shows when the plan has open
-pull requests and "Stack the steps" is on. The actions are not available while the plan runs. Each action shows a
+The group of a plan that stacks its steps has two stack actions. They show on the card of the repository of the stack,
+or next to "Pull requests" when the stack is in more than one repository. They show when the plan has open pull
+requests and "Stack the steps" is on. The actions are not available while the plan runs. Each action shows a
 dialog with the pull requests in the order of the run. Each row of the list shows the progress, and the top of the page
 shows the result.
 
@@ -147,19 +180,23 @@ repository that needs the GitHub merge queue cannot use "Merge stack". Merge eac
 
 ## Prompt the agents
 
-"Prompt the agents" on the page of the group sends one prompt to the agents of more than one pull request. Use it for a
-change that touches all the pull requests, for example a fix that the group review found.
+"Prompt the agents" on the page of the group sends one request to the agents of more than one pull request. Use it for
+a change that touches all the pull requests, for example a fix that the group review found.
 
-1. Select the pull requests. "All" selects each open pull request.
-2. Write the prompt.
-3. Keep "Commit and push" on to update the pull requests. Turn it off to keep the changes on this Mac.
-4. Select "Send". Or press ⌘ Enter.
+1. Select the pull requests in "To". Without selected comments, "To" has each open pull request.
+2. Select the comments to send in the rows, if any.
+3. Write the prompt.
+4. Keep "Commit and push" on to update the pull requests. Turn it off to keep the changes on this Mac.
+5. Select "Send to agent". Or press ⌘ Enter.
 
 For each selected pull request, ShipWarden finds the worktree of its head branch in a project. Without one, ShipWarden
 makes a worktree that tracks the branch on "origin", and runs the setup script of the repository. A branch in a fork
 cannot get a worktree. The agent in the worktree gets the prompt. Without an agent, a new agent starts. Each agent also
-gets the list of the pull requests of the group, and it changes only its own worktree. Each pull request shows "Sent"
-or the problem.
+gets the list of the pull requests of the group, and it changes only its own worktree. A line under the card shows how
+many agents got the request, and the problem of each pull request that did not get it.
+
+`shipwarden group prompt <group> <prompt>` and the MCP tool `group_prompt` send a prompt from a terminal.
+`--pull-requests` selects the pull requests. `group review send --prompt <text>` sends comments with more instructions.
 
 The groups are in `pr-groups.json` in the app data folder. Deleting a group does not change the pull requests or the
 pending comments.

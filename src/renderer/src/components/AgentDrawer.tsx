@@ -9,7 +9,7 @@ import { TerminalView } from './TerminalView';
 import { Button, Chip, IconButton, type ChipTone } from './ui';
 
 /** The tone of the state chip for each agent state. The tones are the same as in the worktree list. */
-const STATE_TONES: Record<AgentState, ChipTone> = {
+export const AGENT_STATE_TONES: Record<AgentState, ChipTone> = {
     starting: 'neutral',
     idle: 'neutral',
     working: 'pending',
@@ -61,7 +61,7 @@ export function AgentDrawer({ session, worktreeName, branch, settings, terminalK
                         {branch}
                     </Chip>
                 )}
-                {state && <Chip tone={STATE_TONES[state]}>{AGENT_STATE_LABELS[state]}</Chip>}
+                {state && <Chip tone={AGENT_STATE_TONES[state]}>{AGENT_STATE_LABELS[state]}</Chip>}
                 <span className="agent-drawer-spacer" />
                 <Button size="sm" icon={<ArrowUpRight size={14} strokeWidth={1.8} />} onClick={onOpenWorktree}>
                     Go to worktree

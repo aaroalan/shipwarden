@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { Bot, ChevronRight, LoaderCircle, Pencil, Trash2 } from 'lucide-react';
+import { Bot, Check, ChevronRight, CircleAlert, CircleHelp, LoaderCircle, Pencil } from 'lucide-react';
 import { repoLabel, type RepoRef } from '@shared/github';
+import { COMMENT_CATEGORY_TEXT, splitCategory, type CommentCategory } from '@shared/comment-category';
 import { formatAgo, pluralize } from '@shared/format';
 import { commentPlace, prKey, type GroupReviewComment, type PrGroup } from '@shared/pr-groups';
 import { pullRequestQuery } from '../github/review-store';
@@ -12,7 +13,7 @@ import { errorText } from '../util';
 import { confirmDialog } from './ConfirmDialog';
 import { Markdown } from './Markdown';
 import { STRICTNESS_MENU_TITLE, strictnessMenuItems, strictnessTitle } from './review-strictness-menu';
-import { Button, Card, CardBody, CardHeader, Checkbox, Chip, IconButton, SplitButton, TextArea } from './ui';
+import { Button, Card, CardBody, CardHeader, Checkbox, Chip, type ChipTone, SplitButton, TextArea } from './ui';
 
 export const GROUP_REVIEW_TITLE = 'The agent reads all pull requests of the group together. It does not change files and posts nothing.';
 const CLEAR_GROUP_REVIEW_TITLE =
@@ -310,27 +311,32 @@ function PullRequestSections({ group, comments, summaries, inlineKeys, isSelecte
 }
 
 /**
- * One comment: the check box, the place, the line of code, and the text. The user can change the text or remove the
- * comment. The agent comment that waits in the review of the pull request changes in the same way.
+ * One comment as a card: the category, the "Send to agent" box, the line of code, and the text. The user can change the
+ * text or remove the comment. The agent comment that waits in the review of the pull request changes in the same way.
  */
 function CommentRow({
     groupId,
     comment,
     selected,
     disabled,
-    onToggle
+    onToggle,
+    onOpenDiff
 }: {
     groupId: string;
     comment: GroupReviewComment;
     selected: boolean;
     disabled: boolean;
     onToggle(on: boolean): void;
+    /** Opens the file of the comment in the diff of its pull request. Without it, the button does not show. */
+    onOpenDiff?(comment: GroupReviewComment): void;
 }) {
     const [draft, setDraft] = useState<string>();
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string>();
     const editing = draft !== undefined;
     const place = commentPlace(comment);
+    const { category, text } = splitCategory(comment.body);
+    const code = comment.lineText?.trim() ? comment.lineText : undefined;
 
     const save = async () => {
         if (draft === undefined || !draft.trim()) return;
@@ -364,78 +370,257 @@ function CommentRow({
 
     return (
         <li className={`group-review-comment${selected ? ' selected' : ''}`}>
-            <Checkbox checked={selected} disabled={disabled || editing} aria-label={`Select the comment on ${place}`} onChange={onToggle} />
-            <div className="group-review-comment-main">
-                <div className="group-review-comment-head">
+            <div className="group-review-comment-head">
+                {category && <CategoryChip category={category} />}
+                {!code && (
                     <span className="group-review-place" title={comment.side === 'LEFT' ? 'A removed line' : undefined}>
                         {place}
                     </span>
-                    {comment.sentAt && (
-                        <Chip tone="neutral" title={`Sent to the agent ${formatAgo(new Date(comment.sentAt).toISOString())}`}>
-                            Sent
-                        </Chip>
-                    )}
-                    {comment.editedAt && (
-                        <span className="group-review-edited" title={`You changed the text ${formatAgo(new Date(comment.editedAt).toISOString())}`}>
-                            Edited
-                        </span>
-                    )}
-                    {!editing && (
-                        <span className="group-review-comment-tools">
-                            <IconButton
-                                size="sm"
-                                icon={<Pencil size={14} />}
-                                label="Edit the comment"
-                                disabled={disabled}
-                                onClick={() => setDraft(comment.body)}
-                            />
-                            <IconButton
-                                size="sm"
-                                tone="danger"
-                                icon={<Trash2 size={14} />}
-                                label="Remove the comment"
-                                disabled={disabled}
-                                onClick={() => void remove()}
-                            />
-                        </span>
-                    )}
-                </div>
-                {comment.lineText?.trim() && (
-                    <pre className={`group-review-line${comment.side === 'LEFT' ? ' removed' : ''}`}>
-                        <span className="group-review-line-number">{comment.line}</span>
-                        <code>{comment.lineText}</code>
-                    </pre>
+                )}
+                {comment.sentAt && (
+                    <Chip tone="neutral" title={`Sent to the agent ${formatAgo(new Date(comment.sentAt).toISOString())}`}>
+                        Sent
+                    </Chip>
+                )}
+                {comment.editedAt && (
+                    <span className="group-review-edited" title={`You changed the text ${formatAgo(new Date(comment.editedAt).toISOString())}`}>
+                        Edited
+                    </span>
+                )}
+                <Checkbox
+                    className="group-review-send"
+                    checked={selected}
+                    disabled={disabled || editing}
+                    label="Send to agent"
+                    title={`Send the comment on ${place} to the agent of its pull request`}
+                    onChange={onToggle}
+                />
+            </div>
+            <div className="group-review-comment-main">
+                {code && (
+                    <div className={`group-review-code${comment.side === 'LEFT' ? ' removed' : ''}`}>
+                        <div className="group-review-code-file" title={comment.side === 'LEFT' ? 'A removed line' : undefined}>
+                            {place}
+                        </div>
+                        <pre className="group-review-line">
+                            <span className="group-review-line-number">{comment.line}</span>
+                            <code>{code}</code>
+                        </pre>
+                    </div>
                 )}
                 {editing ? (
-                    <>
-                        <TextArea
-                            autoFocus
-                            rows={Math.min(12, Math.max(3, draft.split('\n').length + 1))}
-                            value={draft}
-                            aria-label={`The text of the comment on ${place}`}
-                            disabled={saving}
-                            onChange={event => setDraft(event.target.value)}
-                            onKeyDown={event => {
-                                if (event.key === 'Escape') setDraft(undefined);
-                                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void save();
-                                event.stopPropagation();
-                            }}
-                        />
-                        <div className="group-review-edit-tools">
+                    <TextArea
+                        autoFocus
+                        rows={Math.min(12, Math.max(3, draft.split('\n').length + 1))}
+                        value={draft}
+                        aria-label={`The text of the comment on ${place}`}
+                        disabled={saving}
+                        onChange={event => setDraft(event.target.value)}
+                        onKeyDown={event => {
+                            if (event.key === 'Escape') setDraft(undefined);
+                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void save();
+                            event.stopPropagation();
+                        }}
+                    />
+                ) : (
+                    <Markdown className="group-review-comment-body" text={text} />
+                )}
+                {error && <div className="field-error">{error}</div>}
+                <div className="group-review-comment-tools">
+                    {editing ? (
+                        <>
                             <Button size="sm" variant="ghost" disabled={saving} onClick={() => setDraft(undefined)}>
                                 Cancel
                             </Button>
                             <Button size="sm" variant="primary" title="Save (⌘↩)" disabled={saving || !draft.trim()} onClick={() => void save()}>
                                 {saving ? 'Saving…' : 'Save'}
                             </Button>
-                        </div>
-                    </>
-                ) : (
-                    <Markdown className="group-review-comment-body" text={comment.body} />
-                )}
-                {error && <div className="field-error">{error}</div>}
+                        </>
+                    ) : (
+                        <>
+                            <Button
+                                size="sm"
+                                variant="link-danger"
+                                disabled={disabled}
+                                title="Remove the comment from the review"
+                                onClick={() => void remove()}
+                            >
+                                Remove
+                            </Button>
+                            <Button size="sm" variant="ghost" icon={<Pencil size={13} />} disabled={disabled} onClick={() => setDraft(comment.body)}>
+                                Edit
+                            </Button>
+                            {onOpenDiff && comment.path && (
+                                <Button size="sm" title={`Open ${place} in the diff of the pull request`} onClick={() => onOpenDiff(comment)}>
+                                    Open in diff
+                                </Button>
+                            )}
+                        </>
+                    )}
+                </div>
             </div>
         </li>
+    );
+}
+
+const CATEGORY_TONES: Record<CommentCategory, ChipTone> = { 'must-fix': 'danger', concern: 'warning', pattern: 'info', nit: 'neutral', question: 'info' };
+const CATEGORY_ICONS: Partial<Record<CommentCategory, typeof CircleAlert>> = { 'must-fix': CircleAlert, concern: CircleAlert, question: CircleHelp };
+
+/** The category of a comment as a colored chip, for example "Concern". */
+function CategoryChip({ category }: { category: CommentCategory }) {
+    const Icon = CATEGORY_ICONS[category];
+    return (
+        <Chip tone={CATEGORY_TONES[category]} icon={Icon && <Icon size={12} strokeWidth={2} />} title={COMMENT_CATEGORY_TEXT[category].description}>
+            {COMMENT_CATEGORY_TEXT[category].label}
+        </Chip>
+    );
+}
+
+/**
+ * The comments of one pull request of a group review, as cards. The check boxes share the selection of the group, so
+ * the "Prompt the agents" card sends the same comments.
+ */
+export function GroupComments({
+    group,
+    comments,
+    onOpenDiff
+}: {
+    group: PrGroup;
+    comments: readonly GroupReviewComment[];
+    onOpenDiff?(comment: GroupReviewComment): void;
+}) {
+    const selection = useGroupReviewSelection(group);
+    if (comments.length === 0) return null;
+    return (
+        <ul className="group-review-comments">
+            {comments.map(comment => (
+                <CommentRow
+                    key={comment.id}
+                    groupId={group.id}
+                    comment={comment}
+                    selected={selection.isSelected(comment)}
+                    disabled={selection.busy}
+                    onToggle={on => selection.toggle(comment.id, on)}
+                    onOpenDiff={onOpenDiff}
+                />
+            ))}
+        </ul>
+    );
+}
+
+/** A short name of a pull request of a group: "#12", or "api#12" when the group has more than one repository. */
+export function shortPrLabel(group: Pick<PrGroup, 'pullRequests'>, key: string): string {
+    const pr = group.pullRequests.find(item => prKey(item) === key);
+    if (!pr) return key;
+    const repos = new Set(group.pullRequests.map(item => repoLabel(item.repo).toLowerCase()));
+    return repos.size > 1 ? `${pr.repo.name}#${pr.number}` : `#${pr.number}`;
+}
+
+/** The chips at the top of the review: the problems that block a merge, and the concerns, with their pull requests. */
+function ReviewChips({ group, comments }: { group: PrGroup; comments: readonly GroupReviewComment[] }) {
+    const of = (category: CommentCategory) => comments.filter(comment => splitCategory(comment.body).category === category);
+    const where = (list: readonly GroupReviewComment[]) => [...new Set(list.map(comment => shortPrLabel(group, comment.key)))].join(', ');
+    const blocking = of('must-fix');
+    const concerns = of('concern');
+    return (
+        <div className="group-review-chips">
+            {blocking.length > 0 ? (
+                <Chip tone="danger" icon={<CircleAlert size={12} strokeWidth={2} />}>
+                    {pluralize(blocking.length, 'must-fix problem')} on {where(blocking)}
+                </Chip>
+            ) : (
+                <Chip tone="success" icon={<Check size={12} strokeWidth={2.2} />}>
+                    No blocking problems
+                </Chip>
+            )}
+            {concerns.length > 0 && (
+                <Chip tone="warning" icon={<CircleAlert size={12} strokeWidth={2} />}>
+                    {pluralize(concerns.length, 'concern')} on {where(concerns)}
+                </Chip>
+            )}
+        </div>
+    );
+}
+
+/**
+ * The top card of the page of a group: the agent, the age, the chips, and the summary of the group review. The rows of
+ * the pull requests show the summary and the comments of each pull request. Nothing shows before the first review.
+ */
+export function GroupReviewSummary({ group }: { group: PrGroup }) {
+    const review = group.lastReview;
+    const run = useGroupRun(group.id);
+    const selection = useGroupReviewSelection(group);
+    const [error, setError] = useState<string>();
+    if (!review) return null;
+    const keys = new Set(group.pullRequests.map(prKey));
+    // A comment of a pull request that left the group stays visible, so the user can still read it.
+    const orphans = (review.comments ?? []).filter(comment => !keys.has(comment.key));
+
+    const clear = async () => {
+        const ok = await confirmDialog({
+            title: 'Clear the group review?',
+            message:
+                'The summary and all comments of the review go. The agent comments that wait in the review of each pull request also go. Your own comments stay.',
+            confirmLabel: 'Clear',
+            danger: true
+        });
+        if (!ok) return;
+        selection.setBusy(true);
+        setError(undefined);
+        try {
+            await clearGroupReview(group.id);
+        } catch (err) {
+            setError(errorText(err));
+        } finally {
+            selection.setBusy(false);
+        }
+    };
+
+    return (
+        <Card as="section" className="group-review">
+            <CardHeader
+                title="Agent review"
+                meta={<span className="card-meta-text">{[review.agent || 'The agent', formatAgo(new Date(review.at).toISOString())].join(' · ')}</span>}
+                actions={
+                    run.status !== 'running' && (
+                        <Button variant="link-danger" title={CLEAR_GROUP_REVIEW_TITLE} disabled={selection.busy} onClick={() => void clear()}>
+                            Clear review
+                        </Button>
+                    )
+                }
+            />
+            <CardBody className="group-review-body">
+                {review.comments && <ReviewChips group={group} comments={review.comments} />}
+                {review.summary ? (
+                    <Markdown className="group-review-summary" text={review.summary} />
+                ) : (
+                    <p className="flow-field-note">The agent wrote no summary.</p>
+                )}
+                {!review.comments && (
+                    <p className="flow-field-note">
+                        An older version of ShipWarden made this review. It did not keep the comments. Review the group again to see them.
+                    </p>
+                )}
+                {orphans.length > 0 && (
+                    <section className="group-review-pr">
+                        <div className="group-review-pr-head">
+                            <span className="group-review-pr-title">Pull requests that are not in the group now</span>
+                        </div>
+                        <ul className="group-review-orphans">
+                            {orphans.map(comment => (
+                                <li key={comment.id}>
+                                    <span className="group-review-place">
+                                        {comment.key} · {commentPlace(comment)}
+                                    </span>
+                                    <Markdown className="group-review-comment-body" text={comment.body} />
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
+                {error && <div className="form-error">{error}</div>}
+            </CardBody>
+        </Card>
     );
 }
 
