@@ -1271,6 +1271,10 @@ so that the mobile app and a CLI can use the same plugins.
   "in progress". When a worktree starts from a task, `applyStartStatus` reads the statuses of the task
   (`tasks/statuses`, because each ClickUp list has its own), finds the status with that name without case, and sends
   `tasks/update`. A task without such a status keeps its status. The worktree and the agent do not wait for it.
+- The New worktree dialog of a task has a "Task status" field (`task-status-choice.ts`). It selects the start status
+  first. The user can select another status of the task, or "Do not change". `NewWorktreeRequest.taskStatus` sends a
+  status name, or null for no change. Undefined (for example while the statuses load) gives the start status.
+  `worktree.create` has the same choice with `task`, `taskStatus`, and `keepTaskStatus`.
 - A change of only the start status does not restart the plugin, because the plugin does not use it.
 
 #### Collections, list and board

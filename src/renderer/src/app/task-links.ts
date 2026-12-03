@@ -1,5 +1,5 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
-import { linkMatchesTask, type TaskLink } from '@shared/tasks';
+import { linkMatchesTask, type Task, type TaskLink } from '@shared/tasks';
 import { keyRoots } from '../query-client';
 import { withoutKey } from './tabs';
 
@@ -9,6 +9,11 @@ export const taskLinksKey = [...keyRoots.tasks, 'links'];
 /** The task links with the link of one worktree. Null removes the link. */
 export function withTaskLink(links: Record<string, TaskLink>, worktreePath: string, link: TaskLink | null): Record<string, TaskLink> {
     return link ? { ...links, [worktreePath]: link } : withoutKey(links, worktreePath);
+}
+
+/** Writes the start of work on a task to the agent stats log. The Stats view measures the time to merge from it. */
+export function recordTaskStart(worktree: string, task: Task, agent: string) {
+    void window.shipwarden.stats.started({ worktree, agent, task: task.key ? `${task.key} ${task.title}` : task.title }).catch(() => undefined);
 }
 
 /** The link of a task, for one worktree. */

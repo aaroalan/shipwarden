@@ -138,7 +138,8 @@ export const OPS: readonly OpSpec[] = [
     {
         name: 'worktree.create',
         title: 'Create a worktree',
-        description: 'Creates a worktree with the setup script of the repository. With a prompt or an agent, an agent starts in it.',
+        description:
+            'Creates a worktree with the setup script of the repository. With a prompt or an agent, an agent starts in it. With a task, the worktree works on the task.',
         kind: 'write',
         approval: 'cli_worktree_create',
         params: [
@@ -147,6 +148,23 @@ export const OPS: readonly OpSpec[] = [
             { name: 'base', type: 'string', description: 'The branch or commit that the new branch starts from. Without it, the default branch.' },
             { name: 'agent', type: 'string', description: 'The ID of the agent to start. Without it, the agent of the repository.' },
             { name: 'prompt', type: 'string', description: 'The prompt for the new agent.' },
+            {
+                name: 'task',
+                type: 'string',
+                description:
+                    'The ID of a task. The worktree links to the task, and the task moves to the start status of its connection. With "agent" and without "prompt", the agent gets the task.'
+            },
+            {
+                name: 'connection',
+                type: 'string',
+                description: 'The task manager connection of "task": its ID or its name. Without it, the selected connection.'
+            },
+            {
+                name: 'taskStatus',
+                type: 'string',
+                description: 'The name or the ID of the status for the task. Without it, the start status of the connection (Settings › Task managers).'
+            },
+            { name: 'keepTaskStatus', type: 'boolean', description: 'True keeps the status of the task.' },
             WAIT,
             TIMEOUT
         ]

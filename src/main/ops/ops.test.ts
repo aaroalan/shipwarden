@@ -124,7 +124,7 @@ function setup(options: SetupOptions = {}) {
             changed: change => void changes.push(change)
         },
         tasks: {
-            connections: async () => [{ id: 'c1', pluginId: 'clickup', name: 'ClickUp', enabled: true } as never],
+            connections: async () => [{ id: 'c1', pluginId: 'clickup', name: 'ClickUp', enabled: true, startStatus: 'In progress' } as never],
             source: async () => ({ name: 'ClickUp', capabilities: { update: true, statuses: true, edit: true, comments: true, create: true } }) as never,
             request: async <T>(_connectionId: string, method: string, params: unknown) => {
                 taskRequests.push({ method, params });
@@ -213,6 +213,29 @@ describe('the core operations', () => {
         await run('worktree.create', { branch: 'fix/a', base: 'main', prompt: 'Fix it' });
         expect(approvals).toEqual([{ worktree: '/r/app', tool: 'cli_worktree_create', summary: 'Create the worktree "fix/a" in app', source: 'cli' }]);
         expect(pages).toEqual([{ action: 'worktree.create', repoPath: '/r/app', branch: 'fix/a', baseRef: 'main', agentId: undefined, prompt: 'Fix it' }]);
+    });
+
+    it('starts a worktree from a task with the start status, another status, or no change', async () => {
+        const { run, approvals, pages } = setup();
+        await run('worktree.create', { branch: 'eng-1', task: 't1' });
+        expect(approvals[0].summary).toBe('Create the worktree "eng-1" in app for ENG-1, and move ENG-1 to the start status "In progress"');
+        expect(pages[0]).toMatchObject({ task: { connectionId: 'c1', pluginId: 'clickup', id: 't1' } });
+        expect(pages[0]).not.toHaveProperty('task.status');
+        await run('worktree.create', { branch: 'eng-2', task: 't1', taskStatus: 'in review' });
+        expect(approvals[1].summary).toContain('move ENG-1 to "In review"');
+        expect(pages[1]).toMatchObject({ task: { id: 't1', status: 'In review' } });
+        await run('worktree.create', { branch: 'eng-3', task: 't1', keepTaskStatus: true });
+        expect(approvals[2].summary).toContain('ENG-1 keeps its status');
+        expect(pages[2]).toMatchObject({ task: { id: 't1', status: null } });
+    });
+
+    it('checks the task values of worktree create before the approval', async () => {
+        const { run, approvals, pages } = setup();
+        await expect(run('worktree.create', { branch: 'x', taskStatus: 'Open' })).rejects.toThrow('Give "task"');
+        await expect(run('worktree.create', { branch: 'x', task: 't1', taskStatus: 'Open', keepTaskStatus: true })).rejects.toThrow('not both');
+        await expect(run('worktree.create', { branch: 'x', task: 't1', taskStatus: 'Nope' })).rejects.toThrow('The statuses are: "Open", "In review"');
+        expect(approvals).toEqual([]);
+        expect(pages).toEqual([]);
     });
 
     it('uses the worktree of the agent as the approval key', async () => {

@@ -146,6 +146,8 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 | Tasks | `task_connections`, `task_list`, `task_get`, `task_create`, `task_update`, `task_status`, `task_comment` |
 
 - A `worktree` argument is a path, a branch, or a name. Without it, the tool uses this worktree.
+- `worktree_create` with `task` makes a worktree for the task. The task moves to the start status of its task manager,
+  to `taskStatus`, or keeps its status with `keepTaskStatus`.
 - A `plan` is an ID or a title. A `step` is an ID, a number (1 is the first step), or a title.
 - The `pr_*` tools take a `number` and a `repo` (a project folder, its name, or `owner/name`). Without them, they use the
   pull request of the branch of this worktree.
