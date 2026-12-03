@@ -141,7 +141,7 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 | Agents | `agent_list`, `agent_start`, `agent_send`, `agent_wait`, `agent_stop` |
 | Plans | `plan_list`, `plan_get`, `plan_create`, `plan_update`, `plan_remove`, `plan_approve`, `plan_run`, `plan_pause`, `plan_resume` |
 | Steps of a plan | `plan_step_add`, `plan_step_update`, `plan_step_remove`, `plan_step_move`, `plan_step_continue`, `plan_step_done`, `plan_step_skip` |
-| PR groups | `group_review_get`, `group_review_send`, `group_review_comment_edit`, `group_review_comment_remove`, `group_review_clear` |
+| PR groups | `group_review_get`, `group_review_send`, `group_prompt`, `group_review_comment_edit`, `group_review_comment_remove`, `group_review_clear` |
 | Automations | `automation_list`, `automation_get`, `automation_create`, `automation_save`, `automation_status`, `automation_station`, `automation_remove`, `automation_run` |
 | Factories and blueprints | `factory_list`, `factory_get`, `factory_create`, `factory_update`, `factory_remove`, `factory_map`, `blueprint_list`, `blueprint_get`, `blueprint_apply`, `blueprint_export` |
 | Pull requests | `pr_list`, `pr_get`, `pr_checks`, `pr_stack`, `pr_review`, `pr_merge`, `pr_update`, `pr_reply` |
@@ -159,7 +159,9 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
   confirmed: `plan_approve` does both.
 - A `group` is the ID or the name of a PR group, or the ID or the title of its plan. `group_review_get` gives the saved
   review with an ID for each comment. `group_review_send` sends the comments to the agents of their pull requests.
-  Without `comments`, it sends all comments that are not sent. `group_review_comment_edit` changes the text of one
+  Without `comments`, it sends all comments that are not sent. Its `prompt` adds instructions after the comments.
+  `group_prompt` sends one prompt to the agents of the `pullRequests` of the group, or of all its pull requests.
+  `group_review_comment_edit` changes the text of one
   comment, and `group_review_comment_remove` removes one comment. `group_review_comment_remove` and `group_review_clear`
   ask the user at each call.
 - `automation_get` returns the JSON of an automation. Change it, and give it to `automation_save`.

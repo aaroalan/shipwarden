@@ -405,6 +405,39 @@ export function reviewCommentsPrompt(comments: readonly GroupReviewComment[]): s
     ].join('\n\n');
 }
 
+/**
+ * Returns the request for the agent of one pull request: the review comments of the pull request, then the text of the
+ * user. Returns an empty text when both are empty.
+ */
+export function groupAgentRequest(comments: readonly GroupReviewComment[], prompt: string): string {
+    const text = prompt.trim();
+    if (comments.length === 0) return text;
+    const review = reviewCommentsPrompt(comments);
+    return text ? `${review}\n\nMore instructions from the user:\n\n${text}` : review;
+}
+
+/**
+ * Finds the pull requests of a group from a list of numbers ("12") or keys ("octo/api#12"). The case does not matter.
+ * Throws an error that lists the pull requests of the group when a value does not match exactly one pull request.
+ */
+export function groupPullRequestKeys(group: Pick<PrGroup, 'pullRequests'>, values: readonly string[]): string[] {
+    const keys = group.pullRequests.map(prKey);
+    const list = keys.join(', ') || 'none';
+    return [
+        ...new Set(
+            values.map(raw => {
+                const value = raw.trim().replace(/^#/, '');
+                const found = /^\d+$/.test(value)
+                    ? keys.filter(key => key.endsWith(`#${value}`))
+                    : keys.filter(key => key.toLowerCase() === value.toLowerCase());
+                if (found.length === 1) return found[0];
+                if (found.length > 1) throw new Error(`More than one pull request has the number ${value}. Give the key: ${found.join(', ')}.`);
+                throw new Error(`The group has no pull request "${raw}". Its pull requests are: ${list}.`);
+            })
+        )
+    ];
+}
+
 /** Returns the review with the comments of the IDs marked as sent at `now`. */
 export function withCommentsSent(review: GroupReviewResult, ids: ReadonlySet<string>, now: number): GroupReviewResult {
     return { ...review, comments: review.comments?.map(comment => (ids.has(comment.id) ? { ...comment, sentAt: now } : comment)) };

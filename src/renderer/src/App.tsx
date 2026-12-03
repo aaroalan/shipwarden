@@ -1282,6 +1282,7 @@ export function App() {
                                         projects={projects}
                                         onPullRepo={project.pullRepo}
                                         onOpenPlan={id => void openPlanFromLink(id)}
+                                        onOpenAgent={showAgentDrawer}
                                     />
                                     {drawerSession && agentDrawer && (terminalSettings ?? settings) && (
                                         <AgentDrawer

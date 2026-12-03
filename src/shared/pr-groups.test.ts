@@ -6,6 +6,8 @@ import {
     findGroup,
     groupReviewComments,
     reviewCommentsPrompt,
+    groupAgentRequest,
+    groupPullRequestKeys,
     selectReviewComments,
     withCommentsSent,
     withCommentText,
@@ -293,6 +295,24 @@ describe('saved group review comments', () => {
         expect(prompt).toContain('found 2 problems in this pull request');
         expect(prompt).toContain('1. `a.ts:3`\n   The line: `x()`\n\n   Fix x.');
         expect(prompt).toContain('2. General\n\n   General note.');
+    });
+
+    it('puts the prompt of the user after the comments of a pull request', () => {
+        const comments = review().comments ?? [];
+        expect(groupAgentRequest([], '  Rename it. ')).toBe('Rename it.');
+        expect(groupAgentRequest(comments, '')).toBe(reviewCommentsPrompt(comments));
+        expect(groupAgentRequest(comments, 'Run the tests.')).toBe(`${reviewCommentsPrompt(comments)}\n\nMore instructions from the user:\n\nRun the tests.`);
+    });
+
+    it('finds the pull requests of a group by number or by key', () => {
+        const group = newGroup(1, 'G', [
+            { repo: api, number: 4 },
+            { repo: web, number: 4 },
+            { repo: web, number: 9 }
+        ]);
+        expect(groupPullRequestKeys(group, ['9', 'OCTO/API#4', '#9'])).toEqual(['octo/web#9', 'octo/api#4']);
+        expect(() => groupPullRequestKeys(group, ['4'])).toThrow('Give the key: octo/api#4, octo/web#4.');
+        expect(() => groupPullRequestKeys(group, ['5'])).toThrow('Its pull requests are: octo/api#4, octo/web#4, octo/web#9.');
     });
 
     it('finds a group by its ID, its plan, or its name', () => {

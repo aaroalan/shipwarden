@@ -38,7 +38,7 @@ one command.
 | Agents | `agent list`, `agent start`, `agent send <prompt>`, `agent wait`, `agent stop [session]` |
 | Plans | `plan list`, `plan get <plan>`, `plan create <title>`, `plan update <plan>`, `plan remove <plan>`, `plan approve <plan>`, `plan run <plan>`, `plan pause <plan>`, `plan resume <plan>` |
 | Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
-| PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--no-push]`, `group review comment edit <group> <comment> <body>`, `group review comment remove <group> <comment>`, `group review clear <group>` |
+| PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--prompt <text>] [--no-push]`, `group prompt <group> <prompt> [--pull-requests <numbers>] [--no-push]`, `group review comment edit <group> <comment> <body>`, `group review comment remove <group> <comment>`, `group review clear <group>` |
 | Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation station <automation> <station\|none\|auto>`, `automation remove <automation>`, `automation run <automation>` |
 | Factories | `factory list`, `factory get <factory>`, `factory create <name> --repo <repo>`, `factory update <factory>`, `factory remove <factory>`, `factory map [factory]` |
 | Blueprints | `blueprint list`, `blueprint get <blueprint>`, `blueprint apply [blueprint] [--json <json>] [--factory <factory>]`, `blueprint export [name] [--factory <factory>]` |
@@ -96,7 +96,10 @@ Values:
 - A `<group>` is the ID or the name of a PR group, or the ID or the title of its plan. A comment ID (for example `c3`)
   comes from `group review get`. `group review send` without `--comments` sends all comments that are not sent.
   `group review comment edit` changes the text of a comment. A sent comment then becomes not sent.
-  `group review comment remove` asks the user at each call.
+  `group review comment remove` asks the user at each call. `group review send --prompt` adds instructions after the
+  comments. `group prompt` sends one prompt to the agents of the pull requests of the group, without comments. Give
+  `--pull-requests` (a number, or a key such as `octo/api#12`) to select the pull requests. Without it, all pull
+  requests of the group get the prompt.
 - A `pr` command without a number uses the pull request of the branch of the worktree. `--repo` is a project folder,
   its name, or `owner/name`.
 - A `task` command without `--task` uses the task of the worktree.

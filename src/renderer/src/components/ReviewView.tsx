@@ -5,7 +5,8 @@ import { EmptyState } from './EmptyState';
 import { parseRepoId, repoId, type BranchStatus, type CheckRun, type PullRequest, type RepoRef } from '@shared/github';
 import type { ProjectsState, PullRepoTarget } from '@shared/projects';
 import type { QueueItem } from '@shared/review-queue';
-import type { ViewRoute } from '@shared/nav-history';
+import type { TerminalSession } from '@shared/terminal';
+import type { NavQuery, ViewRoute } from '@shared/nav-history';
 import { queryClient } from '../query-client';
 import { errorText, optionalErrorText } from '../util';
 import { pullRequestQuery, reviewStore } from '../github/review-store';
@@ -15,7 +16,7 @@ import { ciKeys } from '../github/ci-queries';
 import { Button, IconButton, PageHeader } from './ui';
 import { ReviewHome } from './ReviewHome';
 import { ReviewRepoPage } from './ReviewRepoPage';
-import { isReviewTab, ReviewPullRequest, type ReviewTab } from './ReviewPullRequest';
+import { isReviewTab, ReviewPullRequest, type DiffLocation, type ReviewTab } from './ReviewPullRequest';
 import { groupPage, parseGroupPage, parseReviewPage, reviewPage } from '../app/review-page';
 import { newGroup } from '@shared/pr-groups';
 import { createGroup } from '../github/pr-group-store';
@@ -44,6 +45,8 @@ interface Props {
     onPullRepo?(repo: RepoRef, target: PullRepoTarget): Promise<boolean>;
     /** Opens a plan in the Plans view. */
     onOpenPlan?(planId: string): void;
+    /** Shows the terminal of an agent in the drawer under the view. */
+    onOpenAgent?(session: TerminalSession): void;
 }
 
 /** A review queue that the user started: a fixed list of pull requests, and the position in it. */
@@ -70,13 +73,15 @@ export function ReviewView({
     onSendChecksToAgent,
     projects,
     onPullRepo,
-    onOpenPlan
+    onOpenPlan,
+    onOpenAgent
 }: Props) {
     const overview = useReviewOverview();
     const queueItems = useReviewQueue();
     // A group page is not a repository page.
     const { repo, number: selected } = parseGroupPage(route.page) ? {} : parseReviewPage(route.page);
     const routeTab = isReviewTab(route.query?.tab) ? route.query.tab : undefined;
+    const openAt = useMemo(() => diffLocation(route.query), [route.query]);
     /** The error of the last agent review start, for the pull request that the user selected then. */
     const [agentError, setAgentError] = useState<{ repo: string; number: number; text: string }>();
     const [queue, setQueue] = useState<ActiveQueue>();
@@ -208,8 +213,15 @@ export function ReviewView({
                     key={groupId}
                     groupId={groupId}
                     onBack={backToHome}
-                    onOpenPullRequest={(target, number) => openPr(repoId(target), number)}
+                    onOpenPullRequest={(target, number, at) =>
+                        onRoute({
+                            page: reviewPage(repoId(target), number),
+                            query: at ? { tab: 'files', file: at.path, line: at.line?.toString(), side: at.side } : undefined
+                        })
+                    }
                     onOpenPlan={onOpenPlan}
+                    projects={projects}
+                    onOpenAgent={onOpenAgent}
                 />
             </div>
         );
@@ -273,6 +285,7 @@ export function ReviewView({
                         key={repo}
                         tab={routeTab}
                         onSelectTab={selectTab}
+                        openAt={openAt}
                         repo={repoRef}
                         status={status}
                         pr={pr ?? undefined}
@@ -294,4 +307,13 @@ export function ReviewView({
             )}
         </div>
     );
+}
+
+/** Reads a place in the diff from the query of the page: `file`, `line`, and `side`. */
+function diffLocation(query: NavQuery | undefined): DiffLocation | undefined {
+    const path = query?.file;
+    if (!path) return undefined;
+    const line = Number(query.line);
+    const side = query.side === 'LEFT' || query.side === 'RIGHT' ? query.side : undefined;
+    return { path, ...(Number.isInteger(line) && line > 0 ? { line } : {}), ...(side ? { side } : {}) };
 }

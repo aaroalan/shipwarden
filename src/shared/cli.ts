@@ -167,7 +167,9 @@ export type CliPageRequest =
     | { action: 'plan.run' | 'plan.pause' | 'plan.resume'; planId: string }
     | { action: 'plan.step'; planId: string; stepId: string; command: 'continue' | 'done' | 'skip' }
     /** Sends comments of the last review of a PR group to the agents. Without `commentIds`, the comments that are not sent. */
-    | { action: 'group.review.send'; groupId: string; commentIds?: string[]; push: boolean }
+    | { action: 'group.review.send'; groupId: string; commentIds?: string[]; push: boolean; prompt?: string }
+    /** Sends one prompt to the agents of pull requests of a PR group, by `prKey`. */
+    | { action: 'group.prompt'; groupId: string; keys: string[]; prompt: string; push: boolean }
     | { action: 'group.review.clear'; groupId: string }
     /** Changes the text of a comment of the last review of a PR group. Without `body`, removes the comment. */
     | { action: 'group.review.comment'; groupId: string; commentId: string; body?: string };
@@ -189,7 +191,7 @@ export interface CliPageResult {
     plan?: Plan;
     /** The IDs of the review comments that an agent got (`group.review.send`). */
     sent?: string[];
-    /** The result for each pull request (`group.review.send`). Without `error`, the agent got the comments. */
+    /** The result for each pull request (`group.review.send`, `group.prompt`). Without `error`, the agent got the request. */
     results?: { key: string; error?: string }[];
 }
 

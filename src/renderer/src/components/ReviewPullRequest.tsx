@@ -19,8 +19,7 @@ import { pluralize } from '@shared/format';
 import type { BranchStatus, CheckRun, DiffSide, PullRequest, PullRequestCommit, PullRequestFile, RepoRef } from '@shared/github';
 import type { ProjectsState, PullRepoTarget } from '@shared/projects';
 import type { ReviewStrictness } from '@shared/review-strictness';
-import type { Worktree } from '@shared/worktrees';
-import { keyRoots } from '../query-client';
+import { useBranchWorktree, useRepoClone } from '../github/pr-worktree';
 import { hasAgentReview, reviewStore, useReviewState } from '../github/review-store';
 import { useDefaultReviewStrictness } from '../github/review-strictness';
 import { rebasePrompt } from '../github/agent-prompts';
@@ -124,6 +123,8 @@ interface Props {
     tab?: ReviewTab;
     /** Tells the history entry that a different tab shows. */
     onSelectTab?(tab: ReviewTab): void;
+    /** A file of the diff to open, for example from a comment on the page of a PR group. */
+    openAt?: DiffLocation;
     /**
      * Opens the worktree of the head branch of the pull request. When no worktree has the branch, it opens the New worktree
      * dialog on the branch. Without it, the button and the link do not show.
@@ -148,37 +149,11 @@ interface Props {
     onOpenPlan?(id: string): void;
 }
 
-/**
- * The main worktree of the project repository that is a clone of the repository. Null when no project has a clone.
- * Undefined while the check runs. The check runs again when the projects change.
- */
-function useRepoClone(repo: RepoRef, projects: ProjectsState | undefined): string | null | undefined {
-    const [clone, setClone] = useState<string | null>();
-    useEffect(() => {
-        if (!projects) return;
-        let current = true;
-        window.shipwarden.projects.findRepo(repo).then(
-            root => current && setClone(root),
-            () => current && setClone(undefined)
-        );
-        return () => {
-            current = false;
-        };
-    }, [repo, projects]);
-    return clone;
-}
-
-/**
- * The worktree of the clone that has the branch. Undefined when no worktree has it, or while the list loads.
- * The sidebar writes the worktree lists of the active project into the cache, so a new worktree shows at once.
- */
-function useBranchWorktree(clone: string | null | undefined, branch: string | undefined): Worktree | undefined {
-    const { data } = useQuery({
-        queryKey: [...keyRoots.worktrees, clone],
-        queryFn: () => window.shipwarden.worktrees.list(clone ?? ''),
-        enabled: !!clone
-    });
-    return branch ? data?.find(worktree => worktree.branch === branch) : undefined;
+/** A place in the diff of a pull request. */
+export interface DiffLocation {
+    path: string;
+    line?: number;
+    side?: DiffSide;
 }
 
 /** True when the text is the name of a tab of a pull request. */
@@ -255,6 +230,7 @@ export function ReviewPullRequest({
     onBack,
     tab: routeTab,
     onSelectTab,
+    openAt,
     onNewWorktree,
     onSendToAgent,
     onSendLogToAgent,
@@ -435,6 +411,18 @@ export function ReviewPullRequest({
     }, [repo, prNumber, pr?.headRefOid]);
 
     const files = review.files;
+    // A link to a place in the diff opens the file one time. A change of the tab later does not open it again.
+    const openedAt = useRef<string>(undefined);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: The parts of the place are the dependencies. A new object with the same place does not open the file again.
+    useEffect(() => {
+        if (!openAt || !files || prNumber === undefined) return;
+        const id = `${prNumber}:${openAt.path}:${openAt.line ?? ''}:${openAt.side ?? ''}`;
+        if (openedAt.current === id) return;
+        const target = files.find(item => item.path === openAt.path);
+        if (!target) return;
+        openedAt.current = id;
+        setFile({ file: target, line: openAt.line, side: openAt.side, nonce: Date.now() });
+    }, [openAt?.path, openAt?.line, openAt?.side, files, prNumber]);
     const agentReview = review.agentReview;
     const defaultStrictness = useDefaultReviewStrictness([repo]);
     // ⇧⌘C copies the link of the pull request.

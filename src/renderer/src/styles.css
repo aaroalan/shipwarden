@@ -13313,6 +13313,64 @@ button.pr-summary-cell:hover {
     gap: 14px;
 }
 
+/* The pull requests of a group: a heading, then a card for each repository. */
+.review-group-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.review-group-section-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+}
+
+.review-group-section-title {
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.review-group-section-note {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.review-group-section-head .review-group-stack {
+    margin-left: auto;
+}
+
+.review-group-repo-card .card-header {
+    background: var(--hover);
+}
+
+.review-group-repo-name {
+    font-weight: 600;
+}
+
+.review-group-repo-owner {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.review-group-stack {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.review-group-empty {
+    padding: 14px;
+    border: 1px dashed var(--control-border);
+    border-radius: var(--card-radius);
+    color: var(--muted);
+    font-size: 13px;
+}
+
 .review-group-list {
     margin: 0;
     padding: 0;
@@ -13320,29 +13378,58 @@ button.pr-summary-cell:hover {
     border-top: 1px solid var(--border);
 }
 
-.review-group-item {
-    border-bottom: 1px solid var(--border);
+.review-group-item + .review-group-item {
+    border-top: 1px solid var(--border);
 }
 
 .review-group-row {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-height: 48px;
     padding: 8px 10px 8px 14px;
 }
 
-.review-group-open {
+/* The place of the pull request in the merge order. A merged pull request shows a check mark. */
+.review-group-step {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 1.5px solid var(--control-border);
+    border-radius: 50%;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.review-group-step.done {
+    border-color: transparent;
+    background: var(--tone-review-bg);
+    color: var(--tone-review-text);
+}
+
+.review-group-main {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
+}
+
+.review-group-open {
+    min-width: 0;
+    overflow: hidden;
     padding: 0;
     border: 0;
     background: transparent;
     color: var(--text);
     font: inherit;
     text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     cursor: pointer;
 }
 
@@ -13350,17 +13437,12 @@ button.pr-summary-cell:hover {
     text-decoration: underline;
 }
 
-.review-group-repo {
-    color: var(--muted);
-    font-size: 12px;
+.review-group-title {
+    color: var(--text-strong);
 }
 
-.review-group-title {
-    overflow: hidden;
-    color: var(--text-strong);
+.review-group-item.open .review-group-title {
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .review-group-meta {
@@ -13377,10 +13459,60 @@ button.pr-summary-cell:hover {
     gap: 2px;
 }
 
-.review-group-result,
 .review-group-base {
     color: var(--muted);
     font-size: 12px;
+}
+
+/* The count of the review comments. A click shows or hides the review of the pull request. */
+.review-group-result {
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--control-radius);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.review-group-result:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text-strong);
+}
+
+.review-group-result:disabled {
+    cursor: default;
+}
+
+.review-group-result.unsent {
+    background: var(--tone-warning-bg);
+    color: var(--tone-warning-text);
+    font-weight: 600;
+}
+
+/* The agent and the review of a pull request, under its row. They line up with the title. */
+.review-group-detail {
+    padding-left: 34px;
+}
+
+.review-group-detail:empty {
+    display: none;
+}
+
+.review-group-review {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0 14px 14px;
+}
+
+.review-group-review .group-review-pr-summary > :first-child {
+    margin-top: 0;
+}
+
+.review-group-review .group-review-pr-summary > :last-child {
+    margin-bottom: 0;
 }
 
 .review-group-add,
@@ -13394,6 +13526,11 @@ button.pr-summary-cell:hover {
 .plan-add-pr .input {
     flex: 1;
     min-width: 0;
+}
+
+.review-group-add .input {
+    border-style: dashed;
+    background: transparent;
 }
 
 .review-group-summary {
@@ -13470,55 +13607,49 @@ button.pr-summary-cell:hover {
 }
 
 .group-review-comment {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 12px;
+    overflow: hidden;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--card-radius);
+    background: var(--card);
 }
 
-.group-review-comment > input[type="checkbox"] {
-    margin-top: 2px;
-}
-
-.group-review-comment-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+.group-review-comment.selected {
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
 }
 
 .group-review-comment-head {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-height: 40px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--hover);
 }
 
-/* The edit and remove buttons of a comment go to the right end of its head row. They show on hover and on focus. */
+.group-review-send {
+    flex: none;
+    margin-left: auto;
+    font-size: 13px;
+}
+
+.group-review-comment-main {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+}
+
 .group-review-comment-tools {
     display: flex;
     align-items: center;
-    gap: 2px;
-    margin-left: auto;
-    opacity: 0;
-}
-
-.group-review-comment:hover .group-review-comment-tools,
-.group-review-comment-tools:focus-within {
-    opacity: 1;
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 .group-review-edited {
     color: var(--muted);
     font-size: 12px;
-}
-
-.group-review-edit-tools {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
 }
 
 .group-review-place {
@@ -13530,25 +13661,62 @@ button.pr-summary-cell:hover {
     white-space: nowrap;
 }
 
-.group-review-line {
-    display: flex;
-    gap: 10px;
-    margin: 0;
-    padding: 4px 8px;
-    overflow-x: auto;
-    border-radius: 4px;
-    background: var(--hover);
+/* The line of code of a comment, with the file and the line number above it. */
+.group-review-code {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--control-radius);
     font-family: "JetBrains Mono", Menlo, monospace;
     font-size: 12px;
 }
 
-.group-review-line.removed {
+.group-review-code-file {
+    overflow: hidden;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.group-review-line {
+    display: flex;
+    gap: 14px;
+    margin: 0;
+    padding: 6px 10px;
+    overflow-x: auto;
+    background: var(--bg);
+    font-family: inherit;
+    font-size: inherit;
+}
+
+.group-review-code.removed .group-review-line {
     background: var(--tone-danger-bg);
 }
 
 .group-review-line-number {
     color: var(--muted);
     user-select: none;
+}
+
+.group-review-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.group-review-orphans {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.card-meta-text {
+    color: var(--muted);
+    font-size: 12px;
 }
 
 .group-review-comment-body > :first-child {
@@ -13603,6 +13771,133 @@ button.pr-summary-cell:hover {
 
 .pr-feedback-body .group-review-pr-summary > :last-child {
     margin-bottom: 0;
+}
+
+/* The agent in the worktree of a pull request, under its row on the PR group page. */
+.pr-agent {
+    padding: 0 14px 10px;
+    font-size: 12px;
+}
+
+.review-group-detail .pr-agent {
+    padding-top: 0;
+}
+
+.pr-agent-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--muted);
+}
+
+.pr-agent-status {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+}
+
+.pr-agent-open {
+    margin-left: auto;
+    flex: none;
+}
+
+.pr-agent-body {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: var(--control-radius);
+    background: var(--tone-neutral-bg);
+}
+
+.pr-agent-reply {
+    max-width: 100%;
+    font-size: 13px;
+}
+
+.pr-agent-reply > :first-child {
+    margin-top: 0;
+}
+
+.pr-agent-reply > :last-child {
+    margin-bottom: 0;
+}
+
+/* A long answer shows its first lines. "Show all" opens it. */
+.pr-agent-reply.collapsed {
+    max-height: 120px;
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+/* "Prompt the agents" on the page of a group: the recipients, the comments, and the instructions. */
+.group-composer-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.group-composer-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.group-composer-label {
+    color: var(--muted);
+}
+
+.group-composer-label + .group-composer-target,
+.group-composer-line > .group-composer-label:not(:first-child) {
+    margin-left: 6px;
+}
+
+.group-composer-target {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 4px 0 9px;
+    border-radius: 12px;
+    background: var(--accent-soft-bg);
+    color: var(--accent-soft-text);
+    font-weight: 500;
+}
+
+.group-composer-target button {
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.group-composer-target button:hover {
+    background: var(--accent-soft-bg);
+}
+
+.group-composer-empty {
+    color: var(--muted);
+}
+
+.group-composer-add {
+    width: auto;
+}
+
+.group-composer-tools {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 16px;
 }
 
 .group-review-tools {

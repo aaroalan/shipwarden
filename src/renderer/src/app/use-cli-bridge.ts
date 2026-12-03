@@ -11,7 +11,7 @@ import type { CreatedWorktree, Worktree } from '@shared/worktrees';
 import { automationListQuery } from '../automations/automation-queries';
 import { automationEngine } from '../automations/engine';
 import { branchSummariesQuery } from '../github/use-branch-status';
-import { clearGroupReview, editGroupReviewComment, loadGroups, sendGroupReviewComments } from '../github/pr-group-store';
+import { clearGroupReview, editGroupReviewComment, loadGroups, sendGroupReviewComments, sendToGroupAgents } from '../github/pr-group-store';
 import { cachedPlan, createPlan, removePlan, updatePlan } from '../plans/plan-queries';
 import { planRunner } from '../plans/plan-runner';
 import { queryClient } from '../query-client';
@@ -123,6 +123,7 @@ export async function runCliRequest(
         case 'plan.step':
             return runPlanRequest(request);
         case 'group.review.send':
+        case 'group.prompt':
         case 'group.review.clear':
         case 'group.review.comment':
             return runGroupRequest(request);
@@ -141,7 +142,14 @@ async function runGroupRequest(request: Extract<CliPageRequest, { action: `group
         await editGroupReviewComment(request.groupId, request.commentId, request.body);
         return { message: request.body === undefined ? `Removed the comment ${request.commentId}.` : `Changed the comment ${request.commentId}.` };
     }
-    const { results, sent } = await sendGroupReviewComments(request.groupId, request.commentIds, request.push);
+    if (request.action === 'group.prompt') {
+        const { results } = await sendToGroupAgents(request.groupId, { keys: request.keys, prompt: request.prompt, push: request.push });
+        const failed = results.filter(item => item.error);
+        const lines = [`${pluralize(results.length - failed.length, 'agent')} got the prompt.`];
+        for (const item of failed) lines.push(`${item.key}: ${item.error}`);
+        return { message: lines.join('\n'), results };
+    }
+    const { results, sent } = await sendGroupReviewComments(request.groupId, request.commentIds, request.push, request.prompt);
     const failed = results.filter(item => item.error);
     const lines = [`${pluralize(results.length - failed.length, 'agent')} got ${pluralize(sent.length, 'comment')}.`];
     for (const item of failed) lines.push(`${item.key}: ${item.error}`);
