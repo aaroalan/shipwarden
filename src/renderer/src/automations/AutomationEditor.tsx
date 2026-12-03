@@ -34,9 +34,13 @@ import {
     type ManualEntity,
     type RunStatus,
     type Trigger,
-    type TriggerType
+    type TriggerType,
+    type StationChoice,
+    type StationId
 } from '@shared/automations';
 import type { AgentDefinition } from '@shared/settings';
+import { STATIONS, stationByTrigger } from '@shared/blueprints';
+import { scopedAutomations, type Factory } from '@shared/factories';
 import type { TaskCollection } from '@shared/tasks';
 import { Age, Button, ButtonGroup, Checkbox, Combobox, cx, IconButton, Input, Select, sortedGroups } from '../components/ui';
 import { collectionsQueryOptions, connectionsQueryOptions } from '../components/tasks/use-task-source';
@@ -47,7 +51,7 @@ import { errorText } from '../util';
 import { LimitField } from './LimitField';
 import { ActionList } from './AutomationActions';
 import { ConditionEditor } from './ConditionEditor';
-import { useAutomationRuns } from './automation-queries';
+import { useAutomationList, useAutomationRuns } from './automation-queries';
 import { automationEngine } from './engine';
 import { pickManualRun } from './manual-run';
 
@@ -108,6 +112,7 @@ export function AutomationEditor({ initial, previousId, imported, drafted, repos
     const [saving, setSaving] = useState(false);
     const id = useId();
     const { state } = useAutomationRuns();
+    const { factories } = useAutomationList().list;
     const change = (patch: Partial<Automation>) => setDraft(current => ({ ...current, ...patch }));
     /** Changes the branch pattern or the condition. An empty field goes away. */
     const setConditions = (patch: Partial<NonNullable<Automation['conditions']>>) =>
@@ -157,7 +162,14 @@ export function AutomationEditor({ initial, previousId, imported, drafted, repos
         try {
             const saved = previousId;
             if (!saved) return;
-            const picked = await pickManualRun({ ...draft, id: saved }, repos, repoLabel, anchor);
+            // The picker offers only the repositories that the automation acts on, also through its factories.
+            const [scoped] = scopedAutomations([{ ...draft, id: saved }], factories);
+            const picked = await pickManualRun(
+                scoped,
+                repos.filter(repo => !scoped.binding.skipRepos?.includes(repo)),
+                repoLabel,
+                anchor
+            );
             if (!picked) return;
             await automationEngine.runNow(saved, picked.event, picked.place, { dryRun: true });
             setNotice(`Recorded a dry run for ${picked.event.label}. "Last runs" shows the result.`);
@@ -189,6 +201,14 @@ export function AutomationEditor({ initial, previousId, imported, drafted, repos
             ? 'Which worktrees show the button'
             : 'Which worktrees count';
     const selectedRepos = draft.binding.repos ?? [];
+    const myFactories = factories.filter(factory => draft.binding.factories?.includes(factory.id));
+    /** A pull request or agent automation in a factory acts on the repositories of its factories. */
+    const factoryScoped = actsOnWorktrees(trigger) && myFactories.length > 0;
+    const factoryRepos = [...new Set(myFactories.flatMap(factory => factory.repos))];
+    const setFactories = (next: string[]) => {
+        const { factories: _old, ...rest } = draft.binding;
+        change({ binding: { ...rest, ...(next.length > 0 ? { factories: next } : {}) } });
+    };
     const setRepos = (next: string[]) => change({ binding: { ...draft.binding, repos: next.length > 0 ? next : undefined } });
 
     const onlyIf = hasConditions ? undefined : (
@@ -491,6 +511,15 @@ export function AutomationEditor({ initial, previousId, imported, drafted, repos
                                         />
                                         {!needsRepo(draft) && <span className="automation-joiner">Optional for these actions.</span>}
                                     </div>
+                                ) : factoryScoped ? (
+                                    <div className="flow-field">
+                                        <span className="automation-field-label">Repositories</span>
+                                        <p className="automation-hint">
+                                            {factoryRepos.length > 0
+                                                ? `The repositories of its factories: ${factoryRepos.map(choiceLabel).join(', ')}.`
+                                                : 'Its factories have no repositories. The automation acts on no repository until you add one to a factory.'}
+                                        </p>
+                                    </div>
                                 ) : (
                                     <div className="flow-field">
                                         <span className="automation-field-label">
@@ -501,6 +530,34 @@ export function AutomationEditor({ initial, previousId, imported, drafted, repos
                                             </span>
                                         </span>
                                         <RepoTags repos={repoChoices} selected={selectedRepos} repoLabel={choiceLabel} onChange={setRepos} />
+                                    </div>
+                                )}
+                                {(factories.length > 0 || myFactories.length > 0) && (
+                                    <div className="flow-field">
+                                        <span className="automation-field-label">Factories</span>
+                                        <FactoryTags factories={factories} selected={draft.binding.factories ?? []} onChange={setFactories} />
+                                        {actsOnWorktrees(trigger) && myFactories.length === 0 && (
+                                            <p className="automation-hint">In no factory, the automation skips the repositories that are in a factory.</p>
+                                        )}
+                                    </div>
+                                )}
+                                {(factories.length > 0 || draft.station) && (
+                                    <div className="flow-field">
+                                        <span className="automation-field-label">Station on the map</span>
+                                        <Select
+                                            aria-label="Station on the map"
+                                            className="automation-wide-select"
+                                            value={draft.station ?? ''}
+                                            options={[
+                                                { value: '', label: `Select from the trigger: ${stationLabel(stationByTrigger(draft))}` },
+                                                ...STATIONS.map(station => ({ value: station.id, label: station.label })),
+                                                { value: 'none', label: 'No station' }
+                                            ]}
+                                            onChange={value => change({ station: (value || undefined) as StationChoice | undefined })}
+                                        />
+                                        <p className="automation-hint">
+                                            The station changes only the factory map. It does not change when the automation runs.
+                                        </p>
                                     </div>
                                 )}
                                 {actsOnWorktrees(trigger) ? (
@@ -848,6 +905,50 @@ export function RepoTags({ repos, selected, repoLabel, onChange }: RepoTagsProps
                 searchPlaceholder="Search repositories"
                 aria-label="Add a repository"
                 onChange={repo => onChange(selected.includes(repo) ? selected.filter(item => item !== repo) : [...selected, repo])}
+            />
+        </div>
+    );
+}
+
+/** The label of a station, or "No station". */
+function stationLabel(station: StationId | undefined): string {
+    return STATIONS.find(item => item.id === station)?.label ?? 'No station';
+}
+
+interface FactoryTagsProps {
+    factories: readonly Factory[];
+    selected: string[];
+    onChange(next: string[]): void;
+}
+
+/** The factories of an automation: a tag for each factory, and a searchable list to add more. */
+function FactoryTags({ factories, selected, onChange }: FactoryTagsProps) {
+    const [openRequest, setOpenRequest] = useState(0);
+    const nameOf = (id: string) => factories.find(item => item.id === id)?.name ?? `${id} (deleted)`;
+    return (
+        <div className="automation-tag-field">
+            {selected.map(id => (
+                <span key={id} className="automation-tag">
+                    {nameOf(id)}
+                    <button type="button" aria-label={`Remove ${nameOf(id)}`} onClick={() => onChange(selected.filter(item => item !== id))}>
+                        <X size={12} />
+                    </button>
+                </span>
+            ))}
+            {selected.length === 0 && <span className="automation-tag-empty">No factory</span>}
+            <Button variant="ghost" size="sm" className="automation-link-button" icon={<Plus size={13} />} onClick={() => setOpenRequest(count => count + 1)}>
+                Add
+            </Button>
+            <Combobox
+                className="automation-tag-picker"
+                value={undefined}
+                values={selected}
+                openRequest={openRequest}
+                groups={[{ label: '', items: factories.map(factory => ({ value: factory.id, label: factory.name })) }]}
+                placeholder=""
+                searchPlaceholder="Search factories"
+                aria-label="Add a factory"
+                onChange={id => onChange(selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id])}
             />
         </div>
     );

@@ -1,13 +1,14 @@
 import { useId, useState } from 'react';
 import { Copy, Download, LayoutTemplate, X } from 'lucide-react';
 import { describeTrigger, type Automation } from '@shared/automations';
-import { BUILT_IN_BLUEPRINTS, exportBlueprint, planBlueprint, type Blueprint } from '@shared/blueprints';
+import { BUILT_IN_BLUEPRINTS, exportBlueprint, planBlueprint, prepareFactory, type Blueprint } from '@shared/blueprints';
+import { automationsOf, factoryOfRepo, findFactory, newFactoryId, type Factory } from '@shared/factories';
 import { pluralize } from '@shared/format';
-import { Button, Card, CardBody, CardFooter, CardHeader, Checkbox, Field, IconButton, Input, TextArea } from '../components/ui';
+import { Button, Card, CardBody, CardFooter, CardHeader, Checkbox, Field, IconButton, Input, Select, TextArea } from '../components/ui';
 import { SettingsRow } from '../components/settings-ui';
 import { errorText } from '../util';
 import { RepoTags } from './AutomationEditor';
-import { saveAutomation } from './automation-queries';
+import { saveAutomation, saveFactories } from './automation-queries';
 
 const api = window.shipwarden.automations;
 
@@ -47,45 +48,88 @@ interface ApplyProps {
     /** True for a blueprint from a file or the clipboard. */
     imported: boolean;
     automations: readonly Automation[];
+    factories: readonly Factory[];
     /** The repositories of all projects. */
     repos: string[];
     repoLabel(repo: string): string;
     /** Goes back to the gallery. Undefined for an imported blueprint. */
     onBack?(): void;
     onClose(): void;
-    /** Gets the saved automations and the names of the automations that the apply skipped. */
-    onApplied(result: { created: Automation[]; skipped: string[]; needsSetup: string[] }): void;
+    onApplied(result: AppliedBlueprint): void;
 }
 
+export interface AppliedBlueprint {
+    /** The factory of the automations, or undefined for no factory. */
+    factory?: Factory;
+    created: Automation[];
+    /** The automations that existed, and that the factory now shares. */
+    shared: string[];
+    skipped: string[];
+    needsSetup: string[];
+}
+
+/** The target of the apply: a new factory, a factory that exists (its ID), or no factory. */
+type Target = 'new' | 'none' | string;
+
 /**
- * The second step of a blueprint: the user selects the automations, the repositories, and the approval. The new
- * automations start as dry runs. `shipwarden blueprint apply` and the MCP tool blueprint_apply do the same.
+ * The second step of a blueprint: the user selects the factory, the automations, and the approval. The new automations
+ * start as dry runs. `shipwarden blueprint apply` and the MCP tool blueprint_apply do the same.
  */
-export function BlueprintApply({ blueprint, imported, automations, repos, repoLabel, onBack, onClose, onApplied }: ApplyProps) {
+export function BlueprintApply({ blueprint, imported, automations, factories, repos, repoLabel, onBack, onClose, onApplied }: ApplyProps) {
+    const nameId = useId();
     const [selected, setSelected] = useState<string[]>(() => blueprint.automations.map(item => item.id));
+    const [target, setTarget] = useState<Target>('new');
+    const [factoryName, setFactoryName] = useState(() => (findFactory(factories, blueprint.name) ? `${blueprint.name} 2` : blueprint.name));
     const [chosenRepos, setChosenRepos] = useState<string[]>([]);
     const [careful, setCareful] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string>();
-    const items = planBlueprint(blueprint, automations, repos, { repos: chosenRepos, careful });
-    const toCreate = items.filter(item => item.automation && selected.includes(item.definition.id));
+    const existing = factories.find(item => item.id === target);
+    const freeRepos = repos.filter(repo => !factoryOfRepo(factories, repo));
+    // The preview uses the ID that the new factory will get.
+    const factoryId = target === 'new' ? newFactoryId(factoryName.trim() || blueprint.name, factories) : existing?.id;
+    /** A factory without repositories gets repositories in the apply. A factory needs one repository or more. */
+    const addsRepos = !existing || existing.repos.length === 0;
+    const factoryRepos = existing && existing.repos.length > 0 ? existing.repos : chosenRepos;
+    const items = planBlueprint(blueprint, automations, repos, { factory: factoryId, repos: factoryRepos, careful });
+    const toSave = items.filter(item => item.automation && selected.includes(item.definition.id));
 
     const create = async () => {
         setSaving(true);
         setError(undefined);
-        const created: Automation[] = [];
+        const done: Automation[] = [];
         try {
-            for (const item of toCreate) if (item.automation) created.push(await saveAutomation(item.automation));
+            let factory: Factory | undefined;
+            if (target !== 'none') {
+                const prepared = prepareFactory(
+                    existing ? { id: existing.id, addRepos: chosenRepos } : { name: factoryName, description: blueprint.description, repos: chosenRepos },
+                    factories
+                );
+                if (prepared.factories) await saveFactories(prepared.factories);
+                factory = prepared.factory;
+            }
+            const plan = planBlueprint(blueprint, automations, repos, { factory: factory?.id, repos: factory ? factory.repos : chosenRepos, careful });
+            const chosen = plan.filter(item => item.automation && selected.includes(item.definition.id));
+            for (const item of chosen) if (item.automation) done.push(await saveAutomation(item.automation, item.shared ? item.automation.id : undefined));
             onApplied({
-                created,
-                skipped: items.filter(item => item.skipped).map(item => item.definition.name),
-                needsSetup: toCreate.filter(item => item.problems.length > 0).map(item => item.definition.name)
+                factory,
+                created: done.filter(item => !chosen.find(other => other.automation?.id === item.id)?.shared),
+                shared: chosen.filter(item => item.shared).map(item => item.definition.name),
+                skipped: plan.filter(item => item.skipped).map(item => item.definition.name),
+                needsSetup: chosen.filter(item => item.problems.length > 0).map(item => item.definition.name)
             });
         } catch (err) {
-            setError(created.length > 0 ? `Created ${pluralize(created.length, 'automation')}, then: ${errorText(err)}` : errorText(err));
+            setError(done.length > 0 ? `Saved ${pluralize(done.length, 'automation')}, then: ${errorText(err)}` : errorText(err));
         } finally {
             setSaving(false);
         }
+    };
+
+    const noteOf = (item: (typeof items)[number]): string | undefined => {
+        if (item.skipped) return item.skipped;
+        if (item.shared) return 'You have it already. The factory uses it, so a change of it changes all its factories.';
+        if (item.problems.length > 0) return `Starts off. ${item.problems.join(' ')}`;
+        return undefined;
     };
 
     return (
@@ -96,21 +140,63 @@ export function BlueprintApply({ blueprint, imported, automations, repos, repoLa
                 description={blueprint.description ?? 'A set of automations from a different user. Read each automation before you turn it on.'}
                 actions={<IconButton label="Close" icon={<X size={14} />} onClick={onClose} />}
             />
+            <CardBody className="blueprint-export-fields">
+                <SettingsRow
+                    label="Factory"
+                    description={
+                        target === 'none'
+                            ? 'The automations are in no factory. They act on the repositories that are in no factory.'
+                            : existing
+                              ? existing.repos.length > 0
+                                  ? `The automations act on the repositories of "${existing.name}": ${existing.repos.map(repoLabel).join(', ')}.`
+                                  : `"${existing.name}" has no repositories now. Select one or more.`
+                              : 'A new factory. Its automations act only on its repositories.'
+                    }
+                    control={
+                        <Select
+                            aria-label="Factory"
+                            value={target}
+                            options={[
+                                { value: 'new', label: 'New factory' },
+                                ...factories.map(factory => ({ value: factory.id, label: factory.name })),
+                                { value: 'none', label: 'No factory' }
+                            ]}
+                            onChange={setTarget}
+                        />
+                    }
+                />
+                {target === 'new' && (
+                    <Field label="Name of the factory" htmlFor={nameId}>
+                        <Input id={nameId} value={factoryName} maxLength={80} onChange={event => setFactoryName(event.target.value)} />
+                    </Field>
+                )}
+                {addsRepos && (
+                    <SettingsRow
+                        label="Repositories"
+                        description={
+                            target !== 'none'
+                                ? 'Select one repository or more for the factory. The repositories of a different factory are not in the list.'
+                                : 'The pull request and agent automations act only on these repositories. A task or schedule automation uses the first one.'
+                        }
+                    >
+                        <RepoTags repos={freeRepos} selected={chosenRepos} repoLabel={repoLabel} onChange={setChosenRepos} />
+                    </SettingsRow>
+                )}
+            </CardBody>
             <CardBody>
                 <ul className="blueprint-items">
                     {items.map(item => {
-                        const on = selected.includes(item.definition.id);
-                        const note = item.skipped ?? (item.problems.length > 0 ? `Starts off. ${item.problems.join(' ')}` : undefined);
+                        const note = noteOf(item);
                         return (
                             <li key={item.definition.id}>
                                 <Checkbox
-                                    checked={on && !item.skipped}
+                                    checked={selected.includes(item.definition.id) && !item.skipped}
                                     disabled={!!item.skipped || saving}
                                     label={item.definition.name}
                                     description={
                                         <>
                                             {describeTrigger(item.definition.trigger)}
-                                            {note && <span className={item.skipped ? undefined : 'blueprint-item-note'}> · {note}</span>}
+                                            {note && <span className={item.problems.length > 0 ? 'blueprint-item-note' : undefined}> · {note}</span>}
                                         </>
                                     }
                                     onChange={checked =>
@@ -124,27 +210,30 @@ export function BlueprintApply({ blueprint, imported, automations, repos, repoLa
             </CardBody>
             <CardBody>
                 <SettingsRow
-                    label="Repositories"
-                    description="The pull request and agent automations act only on these repositories. A task or schedule automation uses the first one."
-                >
-                    <RepoTags repos={repos} selected={chosenRepos} repoLabel={repoLabel} onChange={setChosenRepos} />
-                </SettingsRow>
-                <SettingsRow
                     label="Ask before each run"
-                    description="Each run of each automation waits for your approval."
+                    description="Each run of each new automation waits for your approval."
                     control={<Checkbox checked={careful} disabled={saving} aria-label="Ask before each run" onChange={setCareful} />}
                 />
                 {error && <div className="form-error">{error}</div>}
             </CardBody>
             <CardFooter>
-                <span className="blueprint-footer-note">The automations start as dry runs. They record what they would do, and do nothing.</span>
+                <span className="blueprint-footer-note">The new automations start as dry runs. They record what they would do, and do nothing.</span>
                 {onBack && (
                     <Button variant="ghost" disabled={saving} onClick={onBack}>
                         Back
                     </Button>
                 )}
-                <Button variant="primary" disabled={saving || toCreate.length === 0} onClick={() => void create()}>
-                    {toCreate.length === 0 ? 'Nothing to create' : `Create ${pluralize(toCreate.length, 'automation')}`}
+                <Button
+                    variant="primary"
+                    disabled={
+                        saving ||
+                        (target === 'new' && !factoryName.trim()) ||
+                        (target !== 'none' && addsRepos && chosenRepos.length === 0) ||
+                        (toSave.length === 0 && target !== 'new')
+                    }
+                    onClick={() => void create()}
+                >
+                    {target === 'new' ? 'Create factory' : toSave.length === 0 ? 'Nothing to add' : `Add ${pluralize(toSave.length, 'automation')}`}
                 </Button>
             </CardFooter>
         </Card>
@@ -153,6 +242,8 @@ export function BlueprintApply({ blueprint, imported, automations, repos, repoLa
 
 interface ExportProps {
     automations: readonly Automation[];
+    /** The factory to export. The card starts with its name, its description, and its automations. */
+    factory?: Factory;
     onClose(): void;
     onDone(message: string): void;
 }
@@ -161,12 +252,14 @@ interface ExportProps {
  * Exports automations as one blueprint, so a different user can import them. The text has no paths, no secrets, and
  * no status. `shipwarden blueprint export` and the MCP tool blueprint_export give the same text.
  */
-export function BlueprintExport({ automations, onClose, onDone }: ExportProps) {
+export function BlueprintExport({ automations, factory, onClose, onDone }: ExportProps) {
     const nameId = useId();
     const descriptionId = useId();
-    const [name, setName] = useState('');
-    const [description, setDescription] = useState('');
-    const [selected, setSelected] = useState<string[]>(() => automations.filter(item => item.status !== 'off').map(item => item.id));
+    const [name, setName] = useState(factory?.name ?? '');
+    const [description, setDescription] = useState(factory?.description ?? '');
+    const [selected, setSelected] = useState<string[]>(() =>
+        (factory ? automationsOf(factory, automations) : automations.filter(item => item.status !== 'off')).map(item => item.id)
+    );
     const [error, setError] = useState<string>();
     const chosen = automations.filter(item => selected.includes(item.id));
 
@@ -184,7 +277,7 @@ export function BlueprintExport({ automations, onClose, onDone }: ExportProps) {
         <Card as="section" className="blueprint-card">
             <CardHeader
                 icon={<Download size={14} />}
-                title="Export a blueprint"
+                title={factory ? `Export "${factory.name}" as a blueprint` : 'Export a blueprint'}
                 description="Put your automations in one file. A different user imports the file and selects their repositories. The file has no paths, no secrets, and no status."
                 actions={<IconButton label="Close" icon={<X size={14} />} onClick={onClose} />}
             />

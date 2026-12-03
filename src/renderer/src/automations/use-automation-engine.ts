@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import type { McpWatch } from '@shared/mcp';
 import { isWorktreeTrigger, type Automation } from '@shared/automations';
+import { scopedAutomations } from '@shared/factories';
 import type { BranchSummary } from '@shared/github';
 import type { AppSettings } from '@shared/settings';
 import type { TaskLink } from '@shared/tasks';
@@ -43,7 +44,8 @@ export function useAutomationEngine(options: Options): void {
     const { list, loaded: listLoaded } = useAutomationList();
     const { loaded: runsLoaded } = useAutomationRuns();
     const usage = useUsage();
-    const automations = list.automations;
+    // The engine matches with the repositories of the factories. These copies are never saved.
+    const automations = useMemo(() => scopedAutomations(list.automations, list.factories), [list.automations, list.factories]);
     const active = useMemo(() => automations.filter(automation => automation.status !== 'off'), [automations]);
     const removeMerged = options.appSettings.worktrees.removeMerged;
     // The setting "Remove merged worktrees" watches the pull requests of the worktrees, as a "pr.merged" automation does.

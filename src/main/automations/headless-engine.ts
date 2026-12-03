@@ -42,6 +42,8 @@ export const QUIET_MS = 10_000;
 /** The part of the automation store that the engine uses. `AutomationStore` has this shape. */
 export interface HeadlessStore {
     list(): Promise<{ automations: Automation[] }>;
+    /** The automations with the repositories of their factories. The engine matches the events with these. */
+    runnable(): Promise<Automation[]>;
     runState(): Promise<AutomationRunState>;
     claim(run: AutomationRun): Promise<AutomationRun | null>;
     updateRun(id: string, change: RunChange): Promise<AutomationRun | undefined>;
@@ -148,7 +150,7 @@ export class HeadlessEngine {
     }
 
     private async loadAutomations(): Promise<void> {
-        this.automations = (await this.options.store.list()).automations.filter(automation => HEADLESS_TRIGGERS.has(automation.trigger.type));
+        this.automations = (await this.options.store.runnable()).filter(automation => HEADLESS_TRIGGERS.has(automation.trigger.type));
     }
 
     /** The timer: schedules and held runs. The helper calls it every 30 seconds. */

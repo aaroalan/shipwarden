@@ -10,7 +10,10 @@ import {
     offTheLine,
     parseBlueprint,
     planBlueprint,
-    stationOf
+    prepareFactory,
+    stationByTrigger,
+    stationOf,
+    withStation
 } from './blueprints';
 
 const automation = (change: Partial<Automation>): Automation => ({
@@ -48,6 +51,37 @@ describe('the factory map', () => {
         expect(stationOf({ trigger: { type: 'schedule', days: [1], time: '09:00' }, actions: [{ type: 'notify', title: 'x' }] })).toBeUndefined();
         expect(stationOf({ trigger: { type: 'manual', entity: 'task' }, actions: [{ type: 'queueTask' }] })).toBe('intake');
         expect(stationOf({ trigger: { type: 'pr.merged' }, actions: [] })).toBe('cleanup');
+    });
+
+    it('lets the "station" field win over the trigger', () => {
+        const notify = automation({ actions: [{ type: 'notify', title: 'CI failed' }] });
+        expect(stationOf(notify)).toBe('ci');
+        expect(stationOf({ ...notify, station: 'none' })).toBeUndefined();
+        const moved: Automation = { ...notify, station: 'review' };
+        expect(stationOf(moved)).toBe('review');
+        expect(stationByTrigger(moved)).toBe('ci');
+        const daily = automation({ trigger: { type: 'schedule', days: [1], time: '08:00' }, actions: [{ type: 'notify', title: 'x' }], station: 'review' });
+        expect(factoryMap([daily], []).find(view => view.station.id === 'review')?.automations).toEqual([daily]);
+        expect(offTheLine([{ ...daily, station: 'none' }])).toHaveLength(1);
+    });
+
+    it('moves an automation to a station, and removes the field when the trigger selects the same station', () => {
+        const fix = automation({});
+        expect(withStation(fix, 'ci')).toBeUndefined();
+        const moved = withStation(fix, 'review');
+        expect(moved?.station).toBe('review');
+        expect(moved && withStation(moved, 'ci')).not.toHaveProperty('station');
+        expect(moved && withStation(moved, 'auto')).not.toHaveProperty('station');
+        expect(withStation(fix, 'none')?.station).toBe('none');
+        const daily = automation({ trigger: { type: 'schedule', days: [1], time: '08:00' }, actions: [{ type: 'notify', title: 'x' }] });
+        expect(withStation(daily, 'none')).toBeUndefined();
+    });
+
+    it('keeps the station in the file and in an export, and refuses a wrong one', () => {
+        expect(normalizeDefinition({ ...automation({}), station: 'merge' }).station).toBe('merge');
+        expect(normalizeDefinition(automation({})).station).toBeUndefined();
+        expect(() => normalizeDefinition({ ...automation({}), station: 'deploy' })).toThrow('The "station" field must be one of: intake, build');
+        expect(parseBlueprint(exportBlueprint({ name: 'X' }, [automation({ station: 'none' })])).automations[0].station).toBe('none');
     });
 
     it('gives each station a state', () => {
@@ -118,6 +152,30 @@ describe('planBlueprint', () => {
         const bound = planBlueprint(blueprint, [], ['/r/app'], { repos: ['/r/app'], status: 'off', careful: true });
         expect(bound[0].automation).toMatchObject({ status: 'off', limits: { approval: 'ask' }, binding: { repos: ['/r/app'] } });
         expect(bound[0].problems).toEqual([]);
+    });
+
+    it('in a factory, shares an automation that exists and binds only the task and schedule repositories', () => {
+        const existing = automation({
+            id: 'daily',
+            name: 'Daily summary',
+            trigger: { type: 'schedule', days: [1], time: '08:00' },
+            binding: { factories: ['other'] }
+        });
+        const items = planBlueprint(blueprint, [existing], ['/r/app', '/r/api'], { factory: 'team', repos: ['/r/app', '/r/api'] });
+        expect(items[0].automation?.binding).toEqual({ repos: ['/r/app'], factories: ['team'] });
+        expect(items[1]).toMatchObject({ shared: true, automation: { id: 'daily', binding: { factories: ['other', 'team'] } } });
+        const green = planBlueprint(findBlueprint('keep-pull-requests-green') ?? blueprint, [], ['/r/app'], { factory: 'team', repos: ['/r/app'] });
+        expect(green.map(item => item.automation?.binding)).toEqual(green.map(() => ({ factories: ['team'] })));
+    });
+
+    it('prepares a new factory, or adds repositories to a factory that exists', () => {
+        const made = prepareFactory({ name: 'Team API', repos: ['/r/api'] }, []);
+        expect(made.factory).toEqual({ id: 'team-api', name: 'Team API', repos: ['/r/api'] });
+        const grown = prepareFactory({ id: 'team-api', addRepos: ['/r/web', '/r/api'] }, made.factories ?? []);
+        expect(grown.factory.repos).toEqual(['/r/api', '/r/web']);
+        expect(prepareFactory({ id: 'team-api' }, made.factories ?? []).factories).toBeUndefined();
+        expect(() => prepareFactory({ name: 'Other', repos: ['/r/api'] }, made.factories ?? [])).toThrow('is in the factory "Team API" already');
+        expect(() => prepareFactory({ name: 'Other', repos: [] }, [])).toThrow('Select one repository or more for the factory "Other".');
     });
 
     it('skips an automation that exists, and selects automations by name', () => {

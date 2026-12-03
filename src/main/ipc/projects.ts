@@ -1,7 +1,8 @@
 import { ipcMain } from 'electron';
 import { promises as fs } from 'fs';
 import { IpcChannels } from '@shared/api';
-import { cleanProjectName, type PullRepoResult, type PullRepoTarget } from '@shared/projects';
+import { withoutRepos } from '@shared/factories';
+import { cleanProjectName, type ProjectsState, type PullRepoResult, type PullRepoTarget } from '@shared/projects';
 import { checkRepoRef } from '@shared/review-checkout';
 import type { Services } from '../services';
 import { mainWorktreeRoot } from '../project-store';
@@ -27,19 +28,35 @@ export function registerProjectIpc({
     reviewProviders,
     plans,
     settings,
-    window
-}: Pick<Services, 'projects' | 'projectWorktrees' | 'reviewProviders' | 'plans' | 'settings' | 'window'>): void {
+    window,
+    automations
+}: Pick<Services, 'projects' | 'projectWorktrees' | 'reviewProviders' | 'plans' | 'settings' | 'window' | 'automations'>): void {
     ipcMain.handle(IpcChannels.projectsGet, () => projects.get());
     ipcMain.handle(IpcChannels.projectsCreate, (_event, name: string) => projects.create(String(name)));
     ipcMain.handle(IpcChannels.projectsRename, (_event, id: string, name: string) => projects.rename(id, String(name)));
+    /** Removes the repositories that are in no project now from the factories. A factory stays without repositories. */
+    const dropFromFactories = async (before: string[], state: ProjectsState) => {
+        const still = new Set(state.projects.flatMap(project => project.repos));
+        const removed = before.filter(repo => !still.has(repo));
+        if (removed.length === 0) return;
+        const { factories } = await automations.list();
+        const next = withoutRepos(factories, removed);
+        if (next) await automations.saveFactories(next).catch(error => console.warn(`[factories] ${error instanceof Error ? error.message : String(error)}`));
+    };
     ipcMain.handle(IpcChannels.projectsDelete, async (_event, id: string) => {
+        const before = (await projects.get()).projects.find(project => project.id === id)?.repos ?? [];
         const state = await projects.delete(id);
         // The plans of the project have no place to show anymore.
         await plans.removeProject(id);
+        await dropFromFactories(before, state);
         return state;
     });
     ipcMain.handle(IpcChannels.projectsSetActive, (_event, id: string) => projects.setActive(id));
-    ipcMain.handle(IpcChannels.projectsRemoveRepo, (_event, id: string, repo: string) => projects.removeRepo(id, repo));
+    ipcMain.handle(IpcChannels.projectsRemoveRepo, async (_event, id: string, repo: string) => {
+        const state = await projects.removeRepo(id, repo);
+        await dropFromFactories([repo], state);
+        return state;
+    });
     ipcMain.handle(IpcChannels.projectsMove, (_event, id: string, toIndex: number) => projects.move(id, Number(toIndex)));
     ipcMain.handle(IpcChannels.projectsMoveRepo, (_event, id: string, repo: string, toIndex: number) => projects.moveRepo(id, repo, Number(toIndex)));
     ipcMain.handle(IpcChannels.projectsChooseRepo, async (_event, id: string) => {

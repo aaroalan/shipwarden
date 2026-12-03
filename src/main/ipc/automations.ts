@@ -69,6 +69,7 @@ export function registerAutomationIpc({
         return content.toString('utf8');
     });
     ipcMain.handle(IpcChannels.automationsCopyExport, async (_event, id: unknown) => clipboard.writeText(await automations.exportText(String(id))));
+    ipcMain.handle(IpcChannels.automationsSaveFactories, (_event, factories: unknown) => automations.saveFactories(factories));
     ipcMain.handle(IpcChannels.automationsSaveBlueprintFile, async (_event, fileName: unknown, text: unknown) => {
         // The file gets the clean text of the blueprint, so a wrong value from the page cannot go into the file.
         const blueprint = parseBlueprint(String(text));

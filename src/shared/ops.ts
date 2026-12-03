@@ -75,6 +75,7 @@ const GROUP: OpParam = {
     positional: true,
     description: 'The PR group: its ID, its name, or the ID or the title of its plan.'
 };
+const FACTORY: OpParam = { name: 'factory', type: 'string', required: true, positional: true, description: 'The factory: its ID or its name.' };
 const AUTOMATION: OpParam = { name: 'automation', type: 'string', required: true, positional: true, description: 'The automation: its ID or its name.' };
 const PR_NUMBER: OpParam = {
     name: 'number',
@@ -460,6 +461,24 @@ export const OPS: readonly OpSpec[] = [
         ]
     },
     {
+        name: 'automation.station',
+        title: 'Move an automation to a station',
+        description:
+            'Puts an automation on a station of the factory map. Use "auto" to let the trigger select the station. Use "none" to put the automation on no station. The station changes only the map. It does not change when or how the automation runs. The automation is on this station in all its factories.',
+        kind: 'write',
+        params: [
+            AUTOMATION,
+            {
+                name: 'station',
+                type: 'string',
+                required: true,
+                positional: true,
+                enum: ['intake', 'build', 'pullRequest', 'ci', 'review', 'merge', 'cleanup', 'none', 'auto'],
+                description: 'The station, "none" for no station, or "auto" for the station of the trigger.'
+            }
+        ]
+    },
+    {
         name: 'automation.remove',
         title: 'Delete an automation',
         description: 'Deletes an automation and its file.',
@@ -475,19 +494,87 @@ export const OPS: readonly OpSpec[] = [
         params: [AUTOMATION, WORKTREE]
     },
 
-    /* The factory and its blueprints ---------------------------------------------------------------------------------- */
+    /* Factories and blueprints --------------------------------------------------------------------------------------- */
     {
-        name: 'factory.map',
-        title: 'Show the factory map',
+        name: 'factory.list',
+        title: 'List the factories',
         description:
-            'Shows the stations of the factory in order: intake, build, pull request, CI, review, merge, and cleanup. For each station, it shows the automations and the state. A station without an automation is a gap. The result also gives the automation template that fills each gap.',
+            'Lists the factories with their repositories and their automations. A factory is a line of automations for one or more repositories. A repository is in one factory at most.',
         kind: 'read',
         params: []
     },
     {
+        name: 'factory.get',
+        title: 'Get a factory',
+        description: 'Returns a factory: its repositories, its automations, and the state of each station of its line.',
+        kind: 'read',
+        params: [FACTORY]
+    },
+    {
+        name: 'factory.create',
+        title: 'Create a factory',
+        description:
+            'Creates a factory. Its pull request and agent automations act only on its repositories. Use blueprint.apply with "factory" to create a factory with a set of automations.',
+        kind: 'write',
+        params: [
+            { name: 'name', type: 'string', required: true, positional: true, description: 'The name of the factory.' },
+            { name: 'description', type: 'string', description: 'What the factory does.' },
+            {
+                name: 'repo',
+                type: 'strings',
+                required: true,
+                description:
+                    'A repository of the factory: its folder or its folder name. A factory needs one repository or more. The repository must not be in a different factory.'
+            },
+            { name: 'automation', type: 'strings', description: 'An automation that exists to put in the factory: its ID or its name.' }
+        ]
+    },
+    {
+        name: 'factory.update',
+        title: 'Change a factory',
+        description:
+            'Changes the name, the description, the repositories, or the automations of a factory. An automation can be in many factories. A change of an automation changes it in all its factories.',
+        kind: 'write',
+        params: [
+            FACTORY,
+            { name: 'name', type: 'string', description: 'The new name.' },
+            { name: 'description', type: 'string', description: 'The new description.' },
+            { name: 'addRepo', type: 'strings', description: 'A repository to add: its folder or its folder name. It must not be in a different factory.' },
+            {
+                name: 'removeRepo',
+                type: 'strings',
+                description: 'A repository to remove: its folder or its folder name. The factory must keep one repository or more.'
+            },
+            { name: 'addAutomation', type: 'strings', description: 'An automation to add: its ID or its name.' },
+            {
+                name: 'removeAutomation',
+                type: 'strings',
+                description:
+                    'An automation to remove: its ID or its name. A pull request or agent automation in no other factory then turns "off", so it does not act on all repositories.'
+            }
+        ]
+    },
+    {
+        name: 'factory.remove',
+        title: 'Delete a factory',
+        description:
+            'Deletes a factory. Its automations stay. A pull request or agent automation in no other factory turns "off", so it does not act on all repositories.',
+        kind: 'confirm',
+        params: [FACTORY]
+    },
+    {
+        name: 'factory.map',
+        title: 'Show the factory map',
+        description:
+            'Shows the stations of each factory in order: intake, build, pull request, CI, review, merge, and cleanup. For each station, it shows the automations and the state. A station without an automation is a gap, and the result gives the automation template that fills it. The automations in no factory are not on a map. One line lists them.',
+        kind: 'read',
+        params: [{ name: 'factory', type: 'string', positional: true, description: 'A factory: its ID or its name. Without it, all factories.' }]
+    },
+    {
         name: 'blueprint.list',
         title: 'List the blueprints',
-        description: 'Lists the built-in blueprints. A blueprint is a set of automations that work together. Use blueprint.apply to create its automations.',
+        description:
+            'Lists the built-in blueprints. A blueprint is a set of automations that work together. Use blueprint.apply to create a factory from a blueprint.',
         kind: 'read',
         params: []
     },
@@ -502,7 +589,7 @@ export const OPS: readonly OpSpec[] = [
         name: 'blueprint.apply',
         title: 'Apply a blueprint',
         description:
-            'Creates the automations of a blueprint. Give a built-in blueprint in "blueprint", or the JSON of a blueprint in "json". The new automations start in "dry-run": they record what they would do, and do nothing. An automation with the same name and trigger as an automation that exists is skipped. An automation that needs more values, for example a task collection, starts "off". Use the Automations view or automation.save to add these values.',
+            'Creates the automations of a blueprint. Give a built-in blueprint in "blueprint", or the JSON of a blueprint in "json". With "factory", the automations go into that factory, and an automation that exists with the same name and trigger is shared, not copied. Without "factory", an automation that exists is skipped. The new automations start in "dry-run": they record what they would do, and do nothing. An automation that needs more values, for example a task collection, starts "off".',
         kind: 'write',
         params: [
             { name: 'blueprint', type: 'string', positional: true, description: 'A built-in blueprint: its ID or its name. Do not give it with "json".' },
@@ -513,13 +600,19 @@ export const OPS: readonly OpSpec[] = [
                     'The JSON of a blueprint, as blueprint.export or blueprint.get returns it. In the CLI, give @file to read a file. Do not give it with "blueprint".'
             },
             {
+                name: 'factory',
+                type: 'string',
+                description:
+                    'The factory that gets the automations: its ID or its name. When no factory has this name, ShipWarden creates it with the repositories of "repo". A new factory needs one repository or more.'
+            },
+            {
                 name: 'repo',
                 type: 'strings',
                 description:
-                    'A repository of the automations: its folder or its folder name. Without it, the pull request and agent automations act on all repositories, and the task and schedule automations start "off".'
+                    'A repository: its folder or its folder name. With "factory", the repository goes into the factory. Without "factory", the pull request and agent automations act only on these repositories (without it: all repositories that are in no factory).'
             },
-            { name: 'careful', type: 'boolean', description: 'True: each run of each automation waits for the approval of the user.' },
-            { name: 'only', type: 'strings', description: 'An automation of the blueprint to create: its ID or its name. Without it, all automations.' },
+            { name: 'careful', type: 'boolean', description: 'True: each run of each new automation waits for the approval of the user.' },
+            { name: 'only', type: 'strings', description: 'An automation of the blueprint to use: its ID or its name. Without it, all automations.' },
             { name: 'status', type: 'string', enum: ['dry-run', 'off'], description: 'The status of the new automations. The default is "dry-run".' }
         ]
     },
@@ -527,15 +620,17 @@ export const OPS: readonly OpSpec[] = [
         name: 'blueprint.export',
         title: 'Export a blueprint',
         description:
-            'Returns the JSON of a blueprint with automations that exist. The JSON contains no paths, no secrets, and no status, so a different user can import it with blueprint.apply.',
+            'Returns the JSON of a blueprint with automations that exist, for example the automations of a factory. The JSON contains no paths, no secrets, and no status, so a different user can import it with blueprint.apply.',
         kind: 'read',
         params: [
-            { name: 'name', type: 'string', required: true, positional: true, description: 'The name of the blueprint.' },
+            { name: 'name', type: 'string', positional: true, description: 'The name of the blueprint. Without it, the name of the factory.' },
+            { name: 'factory', type: 'string', description: 'A factory: its ID or its name. The blueprint gets its automations and its description.' },
             { name: 'description', type: 'string', description: 'What the blueprint does, for the user that imports it.' },
             {
                 name: 'automation',
                 type: 'strings',
-                description: 'An automation to put in the blueprint: its ID or its name. Without it, all automations that are "on" or "dry-run".'
+                description:
+                    'An automation to put in the blueprint: its ID or its name. Without it and without "factory", all automations that are "on" or "dry-run".'
             }
         ]
     },

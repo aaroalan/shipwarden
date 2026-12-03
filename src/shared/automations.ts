@@ -3,6 +3,7 @@ import { formatResetIn, PROVIDER_NAMES, usageCrossings, type ProviderUsage, type
 import { AGENT_MODES, isAgentMode, type AgentMode } from './agent-modes';
 import type { AgentWaitKind } from './agents';
 import type { RequestedReviewer } from './github';
+import type { Factory } from './factories';
 import { pluralize } from './format';
 import {
     ConditionError,
@@ -212,12 +213,24 @@ export interface AutomationConditions {
     when?: Condition;
 }
 
+/** The stations of a factory line, in order. `src/shared/blueprints.ts` has their labels and their rule. */
+export const STATION_IDS = ['intake', 'build', 'pullRequest', 'ci', 'review', 'merge', 'cleanup'] as const;
+export type StationId = (typeof STATION_IDS)[number];
+
+/** The station of an automation on the factory map: a station, or "none" for no station. */
+export type StationChoice = StationId | 'none';
+
 /** The portable part of an automation. An export contains only these fields. */
 export interface AutomationDefinition {
     version: number;
     id: string;
     name: string;
     description?: string;
+    /**
+     * The station of the automation on the factory map. Undefined: the trigger selects the station (see `stationOf`).
+     * The station changes only the map. It does not change when or how the automation runs.
+     */
+    station?: StationChoice;
     trigger: Trigger;
     conditions?: AutomationConditions;
     actions: AutomationAction[];
@@ -258,6 +271,16 @@ export interface AutomationBinding {
      * request. An export never contains them.
      */
     secrets?: Record<string, string>;
+    /**
+     * The IDs of the factories of the automation. A pull request or agent automation in a factory acts on the
+     * repositories of its factories, not on `repos`. See `src/shared/factories.ts`.
+     */
+    factories?: string[];
+    /**
+     * Only at run time, never in a file: the repositories that the automation skips, because they are in a factory
+     * that the automation is not in. `scopedAutomations` sets it.
+     */
+    skipRepos?: string[];
 }
 
 export interface Automation extends AutomationDefinition {
@@ -276,6 +299,10 @@ export interface AutomationList {
     folder: string;
     automations: Automation[];
     problems: AutomationProblem[];
+    /** The factories of `.factories.json`. See `src/shared/factories.ts`. */
+    factories: Factory[];
+    /** Why ShipWarden could not read the factory file. Then `factories` is empty. */
+    factoryError?: string;
 }
 
 export const TRIGGER_TYPES: { type: TriggerType; label: string; description: string }[] = [
@@ -995,6 +1022,10 @@ export function normalizeDefinition(value: unknown): AutomationDefinition {
         }
     }
     const description = text(raw.description, 1000)?.trim();
+    if (raw.station !== undefined && raw.station !== 'none' && !STATION_IDS.includes(raw.station as StationId)) {
+        throw new AutomationError(`The "station" field must be one of: ${STATION_IDS.join(', ')}, none. Leave it out to let the trigger select the station.`);
+    }
+    const station = raw.station as StationChoice | undefined;
     const rawConditions = record(raw.conditions);
     const branchPattern = text(rawConditions.branchPattern, 200)?.trim();
     const when = rawConditions.when === undefined ? undefined : condition(rawConditions.when, 'The conditions');
@@ -1006,6 +1037,7 @@ export function normalizeDefinition(value: unknown): AutomationDefinition {
         id: isAutomationId(raw.id) ? raw.id : slugId(name),
         name,
         ...(description ? { description } : {}),
+        ...(station ? { station } : {}),
         trigger,
         ...(Object.keys(conditions).length > 0 ? { conditions } : {}),
         actions,
@@ -1055,8 +1087,10 @@ function normalizeBinding(value: unknown, trigger: Trigger): AutomationBinding {
     // Only a task trigger uses the label rules.
     const labelRepos = actsOnTasks(trigger) ? normalizeLabelRepos(raw.labelRepos) : [];
     const secrets = normalizeSecrets(raw.secrets);
+    const factories = names(raw.factories)?.filter(id => isAutomationId(id));
     return {
         ...(repos && repos.length > 0 ? { repos } : {}),
+        ...(factories && factories.length > 0 ? { factories } : {}),
         ...(connectionId ? { connectionId } : {}),
         ...(collections.length > 0 ? { collections } : {}),
         ...(labelRepos.length > 0 ? { labelRepos } : {}),
@@ -1457,8 +1491,7 @@ export function manualAutomationsFor(
         const trigger = automation.trigger;
         if (automation.status === 'off' || trigger.type !== 'manual' || trigger.entity !== entity) return false;
         if (entity !== 'worktree' && entity !== 'pullRequest') return true;
-        const repos = automation.binding.repos ?? [];
-        if (repos.length > 0 && (!target.repoPath || !repos.includes(target.repoPath))) return false;
+        if (!repoAllowed(automation.binding, target.repoPath)) return false;
         return branchMatches(automation.conditions?.branchPattern, target.branch);
     });
 }
@@ -1484,6 +1517,13 @@ export function taskMatchesTrigger(trigger: Extract<Trigger, { type: 'task.new' 
     return true;
 }
 
+/** True when the binding lets the automation act on the repository: it is in `repos` (empty: all), and not in `skipRepos`. */
+function repoAllowed(binding: AutomationBinding, repoPath: string | undefined): boolean {
+    const repos = binding.repos ?? [];
+    if (repos.length > 0 && (!repoPath || !repos.includes(repoPath))) return false;
+    return !repoPath || !binding.skipRepos?.includes(repoPath);
+}
+
 /**
  * True when the event starts a run of the automation. The automation must be on (or a dry run), have the same trigger,
  * and agree with its binding and its conditions. The limits are not part of this test.
@@ -1492,8 +1532,7 @@ export function automationMatches(automation: Automation, event: AutomationEvent
     if (automation.status === 'off' || automation.trigger.type !== event.trigger) return false;
     const trigger = automation.trigger;
     if (isWorktreeTrigger(trigger.type)) {
-        const repos = automation.binding.repos ?? [];
-        if (repos.length > 0 && (!event.repoPath || !repos.includes(event.repoPath))) return false;
+        if (!repoAllowed(automation.binding, event.repoPath)) return false;
         if (!branchMatches(automation.conditions?.branchPattern, event.branch)) return false;
     }
     switch (trigger.type) {

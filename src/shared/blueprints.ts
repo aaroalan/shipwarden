@@ -14,8 +14,11 @@ import {
     uniqueId,
     type Automation,
     type AutomationDefinition,
-    type AutomationStatus
+    type AutomationStatus,
+    type StationChoice,
+    type StationId
 } from './automations';
+import { checkFactories, newFactoryId, normalizeFactory, requireRepos, withFactory, type Factory } from './factories';
 
 /**
  * Blueprints and the factory map.
@@ -55,7 +58,7 @@ export interface Blueprint {
 /* Stations of the factory map                                                                                        */
 /* ------------------------------------------------------------------------------------------------------------------ */
 
-export type StationId = 'intake' | 'build' | 'pullRequest' | 'ci' | 'review' | 'merge' | 'cleanup';
+export type { StationId } from './automations';
 
 export interface Station {
     id: StationId;
@@ -78,10 +81,31 @@ export const STATIONS: readonly Station[] = [
 ];
 
 /**
- * Returns the station of an automation, or undefined for an automation that is not on the line, for example a daily
- * summary or a manual button that only sends a notification.
+ * Returns the station of an automation, or undefined for an automation that is not on the line. The "station" field of
+ * the automation wins. Without it, the trigger selects the station (see `stationByTrigger`).
  */
-export function stationOf(automation: Pick<AutomationDefinition, 'trigger' | 'actions'>): StationId | undefined {
+export function stationOf(automation: Pick<AutomationDefinition, 'trigger' | 'actions' | 'station'>): StationId | undefined {
+    if (automation.station === 'none') return undefined;
+    return automation.station ?? stationByTrigger(automation);
+}
+
+/**
+ * Puts an automation on a station of the map. "auto" lets the trigger select the station. A choice that is the same as
+ * the station of the trigger also removes the field. Returns undefined when the station does not change.
+ */
+export function withStation(automation: Automation, choice: StationChoice | 'auto'): Automation | undefined {
+    const { station: _old, ...rest } = automation;
+    const byTrigger = stationByTrigger(automation);
+    const keep = choice === 'auto' || choice === byTrigger || (choice === 'none' && byTrigger === undefined) ? undefined : choice;
+    if (keep === automation.station) return undefined;
+    return keep === undefined ? rest : { ...rest, station: keep };
+}
+
+/**
+ * Returns the station that the trigger selects, or undefined, for example for a daily summary or a manual button that
+ * only sends a notification.
+ */
+export function stationByTrigger(automation: Pick<AutomationDefinition, 'trigger' | 'actions'>): StationId | undefined {
     const trigger = automation.trigger;
     const starts = flattenActions(automation.actions).some(action => action.type === 'startAgent' || action.type === 'queueTask');
     switch (trigger.type) {
@@ -331,11 +355,19 @@ function cleanName(value: unknown): string {
 /* ------------------------------------------------------------------------------------------------------------------ */
 
 export interface BlueprintOptions {
-    /** The repositories of the automations. Empty: all repositories for the pull request and agent triggers. */
+    /**
+     * The factory that gets the automations: its ID. Its pull request and agent automations then act on the
+     * repositories of the factory. Undefined: the automations are in no factory.
+     */
+    factory?: string;
+    /**
+     * Without a factory: the repositories of the automations (empty: all repositories for the pull request and agent
+     * triggers). With a factory: its repositories. A task or schedule automation uses the first one.
+     */
     repos?: readonly string[];
-    /** True: each run of each automation waits for the approval of the user. */
+    /** True: each run of each new automation waits for the approval of the user. */
     careful?: boolean;
-    /** The automations of the blueprint to create: their IDs or their names. Undefined: all. */
+    /** The automations of the blueprint to use: their IDs or their names. Undefined: all. */
     only?: readonly string[];
     /** The status of the new automations. An automation with a problem is always "off". */
     status?: Exclude<AutomationStatus, 'on'>;
@@ -344,8 +376,10 @@ export interface BlueprintOptions {
 /** One automation of a blueprint, and what an apply does with it. */
 export interface BlueprintItem {
     definition: AutomationDefinition;
-    /** The automation to save. Undefined when the apply skips the item. */
+    /** The automation to save: a new automation, or an automation that exists and joins the factory. */
     automation?: Automation;
+    /** True when `automation` exists already. The factory shares it, and the apply changes only its factories. */
+    shared?: boolean;
     /** Why the apply skips the item. */
     skipped?: string;
     /** The values that the automation needs before it can run, for example a task collection. */
@@ -359,8 +393,10 @@ function matches(definition: Pick<AutomationDefinition, 'id' | 'name'>, wanted: 
 }
 
 /**
- * Returns what an apply of the blueprint does: the automations to create, and the automations to skip. The apply skips
- * an automation when an automation with the same name and the same trigger exists, so a second apply makes no copies.
+ * Returns what an apply of the blueprint does. An automation with the same name and the same trigger as an automation
+ * that exists is not created again, so a second apply makes no copies:
+ * - With a factory, the factory shares the automation that exists. A change of it changes it in all its factories.
+ * - Without a factory, the apply skips it.
  * Throws an `AutomationError` for a name in `only` that the blueprint does not have.
  */
 export function planBlueprint(
@@ -377,22 +413,59 @@ export function planBlueprint(
     }
     const taken = new Set(existing.map(item => item.id));
     const repos = [...new Set(options.repos ?? [])];
+    const factory = options.factory;
     return blueprint.automations
         .filter(item => !options.only || options.only.some(wanted => matches(item, wanted)))
-        .map(definition => {
+        .map((definition): BlueprintItem => {
             const same = existing.find(item => item.name.toLowerCase() === definition.name.toLowerCase() && item.trigger.type === definition.trigger.type);
-            if (same) return { definition, skipped: `The automation "${same.name}" exists already.`, problems: [] };
+            if (same && !factory) return { definition, skipped: `The automation "${same.name}" exists already.`, problems: [] };
+            if (same && factory) {
+                const joined = withFactory(same, factory, true);
+                if (!joined) return { definition, skipped: `The automation "${same.name}" is in this factory already.`, problems: [] };
+                return { definition, automation: joined, shared: true, problems: [] };
+            }
             const id = uniqueId(definition.name, taken);
             taken.add(id);
-            const usesRepos = repos.length > 0 && (actsOnWorktrees(definition.trigger) || needsRepo(definition));
+            // In a factory, a pull request or agent automation gets its repositories from the factory.
+            const usesRepos = repos.length > 0 && (factory ? needsRepo(definition) : actsOnWorktrees(definition.trigger) || needsRepo(definition));
             const draft: Automation = {
                 ...structuredClone(definition),
                 id,
                 limits: options.careful ? { ...definition.limits, approval: 'ask' } : { ...definition.limits },
                 status: options.status ?? 'dry-run',
-                binding: usesRepos ? { repos } : {}
+                binding: { ...(usesRepos ? { repos: factory ? repos.slice(0, 1) : repos } : {}), ...(factory ? { factories: [factory] } : {}) }
             };
             const problems = bindingProblems(draft, knownRepos);
             return { definition, automation: problems.length > 0 ? { ...draft, status: 'off' } : draft, problems };
         });
+}
+
+/** The factory of an apply: a factory that exists, or a new factory. */
+export type FactoryTarget = { id: string; addRepos?: readonly string[] } | { name: string; description?: string; repos: readonly string[] };
+
+/**
+ * Returns the factory of an apply, and the new list of factories when it changes: a new factory, or new repositories
+ * for a factory that exists. Throws an `AutomationError` for an unknown factory, or a repository in a different factory.
+ */
+export function prepareFactory(target: FactoryTarget, factories: readonly Factory[]): { factory: Factory; factories?: Factory[] } {
+    if ('id' in target) {
+        const found = factories.find(item => item.id === target.id);
+        if (!found)
+            throw new AutomationError(`No factory has the ID "${target.id}". The factories are: ${factories.map(item => item.name).join(', ') || 'none'}.`);
+        const added = (target.addRepos ?? []).filter(repo => !found.repos.includes(repo));
+        if (added.length === 0) {
+            requireRepos(found);
+            return { factory: found };
+        }
+        const factory = { ...found, repos: [...found.repos, ...added] };
+        return { factory, factories: checkFactories(factories.map(item => (item.id === found.id ? factory : item))) };
+    }
+    const factory = normalizeFactory({
+        id: newFactoryId(target.name, factories),
+        name: target.name,
+        description: target.description,
+        repos: [...target.repos]
+    });
+    requireRepos(factory);
+    return { factory, factories: checkFactories([...factories, factory]) };
 }

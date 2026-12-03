@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { EMPTY_RUN_STATE, firedKey, type Automation, type AutomationList, type AutomationRun, type AutomationRunState } from '@shared/automations';
+import type { Factory } from '@shared/factories';
 import { taskLinksKey } from '../app/task-links';
 import { keyRoots, queryClient } from '../query-client';
 
@@ -29,7 +30,7 @@ export const automationRunsQuery = {
     refetchInterval: false as const
 };
 
-const EMPTY_LIST: AutomationList = { folder: '', automations: [], problems: [] };
+const EMPTY_LIST: AutomationList = { folder: '', automations: [], problems: [], factories: [] };
 
 /**
  * The automations, and the files that ShipWarden could not read. A change in the folder (also from another app) loads
@@ -119,4 +120,11 @@ export function useEngineOwned(): boolean {
     }, []);
     const query = useQuery({ queryKey: automationKeys.engineOwned, queryFn: () => api.engineOwned(), staleTime: Number.POSITIVE_INFINITY });
     return query.data === true;
+}
+
+/** Saves the full list of factories and puts the saved copy in the cache. */
+export async function saveFactories(factories: Factory[]): Promise<Factory[]> {
+    const saved = await api.saveFactories(factories);
+    queryClient.setQueryData<AutomationList>(automationKeys.list, list => ({ ...(list ?? EMPTY_LIST), factories: saved, factoryError: undefined }));
+    return saved;
 }
