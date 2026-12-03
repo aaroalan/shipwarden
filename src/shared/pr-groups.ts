@@ -3,7 +3,7 @@ import { extractJson, fileDiffs, MAX_REVIEW_PATCH, readReview, type ParsedReview
 import { parseAzureRemote } from './azure-devops';
 import { DEFAULT_REVIEW_STRICTNESS, strictnessInstructions, type ReviewStrictness } from './review-strictness';
 import { pluralize } from './format';
-import { parsePullRequestUrl, repoId, type RepoRef } from './github';
+import { parsePullRequestUrl, repoId, type DiffSide, type RepoRef } from './github';
 
 /**
  * PR groups: a saved list of pull requests that an agent reviews together. The pull requests can be in different
@@ -29,7 +29,30 @@ export interface GroupReviewCounts {
     notes: number;
 }
 
-/** The result of the last group review. The pending comments stay only in the review store of the page. */
+/**
+ * One comment of a group review. The group file keeps it, so the page of the group and the page of its plan show it
+ * after a restart. A comment without `path` is a note that is not on a changed line.
+ */
+export interface GroupReviewComment {
+    /** The ID of the comment in the review, for example "c3". */
+    id: string;
+    /** The pull request of the comment, by `prKey`. */
+    key: string;
+    path?: string;
+    /** The last line of the comment. */
+    line?: number;
+    /** The first line of a comment on more than one line. */
+    startLine?: number;
+    side?: DiffSide;
+    /** The text of the line when the agent wrote the comment. */
+    lineText?: string;
+    /** The comment, in Markdown. */
+    body: string;
+    /** When the user sent the comment to the agent of its pull request. */
+    sentAt?: number;
+}
+
+/** The result of the last group review. */
 export interface GroupReviewResult {
     at: number;
     /** The name of the agent, for example "Claude Code". */
@@ -40,6 +63,10 @@ export interface GroupReviewResult {
     heads: Record<string, string>;
     /** The counts for each pull request, by `prKey`. */
     counts: Record<string, GroupReviewCounts>;
+    /** The summary of the agent for each pull request, by `prKey`. Reviews before this field have none. */
+    summaries?: Record<string, string>;
+    /** All comments of the review, in the order of the pull requests. Reviews before this field have none. */
+    comments?: GroupReviewComment[];
 }
 
 export interface PrGroup {
@@ -85,6 +112,8 @@ export const MAX_GROUP_NAME = 120;
 export const MAX_GROUP_PULL_REQUESTS = 50;
 const MAX_NOTE_LENGTH = 20_000;
 const MAX_SUMMARY_LENGTH = 100_000;
+const MAX_COMMENT_LENGTH = 20_000;
+const MAX_REVIEW_COMMENTS = 2_000;
 
 /** Makes a short random ID. */
 export function newGroupId(): string {
@@ -234,17 +263,57 @@ function countsOf(value: unknown): Record<string, GroupReviewCounts> {
     return result;
 }
 
+function lineOf(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function reviewCommentOf(value: unknown): GroupReviewComment | undefined {
+    const raw = record(value);
+    const id = text(raw.id, 100)?.trim();
+    const key = text(raw.key, 1000)?.trim();
+    const body = text(raw.body, MAX_COMMENT_LENGTH);
+    if (!id || !key || !body?.trim()) return undefined;
+    const comment: GroupReviewComment = { id, key, body };
+    const path = text(raw.path, 1000)?.trim();
+    const line = lineOf(raw.line);
+    if (path) comment.path = path;
+    if (path && line) {
+        comment.line = line;
+        const startLine = lineOf(raw.startLine);
+        if (startLine && startLine < line) comment.startLine = startLine;
+        comment.side = raw.side === 'LEFT' ? 'LEFT' : 'RIGHT';
+    }
+    const lineText = text(raw.lineText, 2000);
+    if (lineText !== undefined && comment.line) comment.lineText = lineText;
+    const sentAt = time(raw.sentAt);
+    if (sentAt) comment.sentAt = sentAt;
+    return comment;
+}
+
 function reviewResultOf(value: unknown): GroupReviewResult | undefined {
     const raw = record(value);
     const at = time(raw.at);
     if (!at) return undefined;
-    return {
+    const result: GroupReviewResult = {
         at,
         agent: text(raw.agent, 200) ?? '',
         summary: text(raw.summary, MAX_SUMMARY_LENGTH) ?? '',
         heads: stringMap(raw.heads, 100),
         counts: countsOf(raw.counts)
     };
+    if (raw.summaries !== undefined) result.summaries = stringMap(raw.summaries, MAX_SUMMARY_LENGTH);
+    if (Array.isArray(raw.comments)) {
+        const seen = new Set<string>();
+        result.comments = raw.comments
+            .map(reviewCommentOf)
+            .filter((comment): comment is GroupReviewComment => {
+                if (!comment || seen.has(comment.id)) return false;
+                seen.add(comment.id);
+                return true;
+            })
+            .slice(0, MAX_REVIEW_COMMENTS);
+    }
+    return result;
 }
 
 /** Returns a valid group, or undefined when the value has no ID. */
@@ -279,6 +348,87 @@ export function normalizeGroup(value: unknown): PrGroup | undefined {
 export function changedSinceReview(group: Pick<PrGroup, 'lastReview'>, key: string, headRefOid: string | undefined): boolean {
     const head = group.lastReview?.heads[key];
     return !!group.lastReview && (!head || (!!headRefOid && head !== headRefOid));
+}
+
+/**
+ * Returns the comments of a group review for the group file: the line comments, then the notes that are not on a
+ * changed line, for each pull request in the order of `keys`. Each comment gets an ID that is unique in the review.
+ */
+export function groupReviewComments(keys: readonly string[], reviews: ReadonlyMap<string, ParsedReview>): GroupReviewComment[] {
+    const result: GroupReviewComment[] = [];
+    const id = () => `c${result.length + 1}`;
+    for (const key of keys) {
+        const review = reviews.get(key);
+        if (!review) continue;
+        for (const comment of review.comments) {
+            result.push({
+                id: id(),
+                key,
+                path: comment.path,
+                line: comment.line,
+                ...(comment.startLine ? { startLine: comment.startLine } : {}),
+                side: comment.side,
+                ...(comment.lineText !== undefined ? { lineText: comment.lineText } : {}),
+                body: comment.body
+            });
+        }
+        // An unplaced note is a Markdown list item that names its place. The list mark goes.
+        for (const note of review.unplaced) result.push({ id: id(), key, body: note.replace(/^- /, '').replace(/\n {2}/g, '\n') });
+    }
+    return result.slice(0, MAX_REVIEW_COMMENTS);
+}
+
+/** Returns the place of a comment for a person, for example "src/api.ts:12", "src/api.ts:10-12", or "General". */
+export function commentPlace(comment: Pick<GroupReviewComment, 'path' | 'line' | 'startLine'>): string {
+    if (!comment.path) return 'General';
+    if (!comment.line) return comment.path;
+    return `${comment.path}:${comment.startLine ? `${comment.startLine}-` : ''}${comment.line}`;
+}
+
+/**
+ * Returns the request for the agent of one pull request: fix the selected comments of a group review. The caller puts
+ * it in a batch prompt, which tells the agent its pull request and the other pull requests of the group.
+ */
+export function reviewCommentsPrompt(comments: readonly GroupReviewComment[]): string {
+    const items = comments.map((comment, index) => {
+        const place = comment.path ? `\`${commentPlace(comment)}\`${comment.side === 'LEFT' ? ' (a removed line)' : ''}` : 'General';
+        const code = comment.lineText?.trim() ? `\n   The line: \`${comment.lineText.trim()}\`` : '';
+        return `${index + 1}. ${place}${code}\n\n${comment.body.trim().replace(/^/gm, '   ')}`;
+    });
+    return [
+        `A review of the PR group found ${pluralize(comments.length, 'problem')} in this pull request. Fix each one. If a comment is wrong, do not change the code for it, and tell why in your answer.`,
+        items.join('\n\n')
+    ].join('\n\n');
+}
+
+/** Returns the review with the comments of the IDs marked as sent at `now`. */
+export function withCommentsSent(review: GroupReviewResult, ids: ReadonlySet<string>, now: number): GroupReviewResult {
+    return { ...review, comments: review.comments?.map(comment => (ids.has(comment.id) ? { ...comment, sentAt: now } : comment)) };
+}
+
+/**
+ * Returns the comments of the IDs. Without IDs, returns the comments that the user did not send yet.
+ * Throws an error that names the IDs that the review does not have.
+ */
+export function selectReviewComments(review: GroupReviewResult, ids?: readonly string[]): GroupReviewComment[] {
+    const all = review.comments ?? [];
+    if (!ids || ids.length === 0) return all.filter(comment => !comment.sentAt);
+    const byId = new Map(all.map(comment => [comment.id, comment]));
+    const missing = ids.filter(id => !byId.has(id));
+    if (missing.length) {
+        throw new Error(`The review has no comment ${missing.join(', ')}. Its comments are: ${all.map(comment => comment.id).join(', ') || 'none'}.`);
+    }
+    return [...new Set(ids)].map(id => byId.get(id) as GroupReviewComment);
+}
+
+/** Finds a group by its ID, by its name (case is ignored), or by the ID of its plan. A name of more than one group gives a list. */
+export function findGroup(groups: readonly PrGroup[], wanted: string): PrGroup | PrGroup[] | undefined {
+    const value = wanted.trim();
+    const byId = groups.find(group => group.id === value) ?? groups.find(group => group.planId === value);
+    if (byId) return byId;
+    const lower = value.toLowerCase();
+    const named = groups.filter(group => group.name.trim().toLowerCase() === lower);
+    return named.length > 1 ? named : named[0];
 }
 
 export interface GroupPromptInput {

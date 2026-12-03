@@ -34,6 +34,8 @@ export interface BatchPromptInput {
     prompt: string;
     /** True: the agent commits and pushes its changes. */
     push: boolean;
+    /** True: each agent gets its own request, for example the review comments of its pull request. */
+    ownRequest?: boolean;
 }
 
 /** The maximum length of the text from the user. */
@@ -59,7 +61,11 @@ export function batchPrompt(input: BatchPromptInput): string {
         });
         parts.push(`The pull requests of ${where}, in order:\n${lines.join('\n')}`);
     }
-    if (input.recipients > 1) {
+    if (input.recipients > 1 && input.ownRequest) {
+        parts.push(
+            `The agents of ${input.recipients} of these pull requests get a request at the same time. Change only the files of this worktree. The other agents make the other changes.`
+        );
+    } else if (input.recipients > 1) {
         parts.push(
             `The agents of ${input.recipients} of these pull requests get this same request. Change only the files of this worktree. The other agents make the other changes.`
         );

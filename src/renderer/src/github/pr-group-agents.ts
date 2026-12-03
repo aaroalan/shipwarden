@@ -56,8 +56,14 @@ async function worktreeOf(
  * Sends the prompt to the agent in the worktree of each selected pull request of a group. A pull request without a
  * worktree gets a new worktree. A pull request without an agent gets a new agent. Each pull request gets its own
  * result, so one problem does not stop the others.
+ * A function as `prompt` gives each pull request its own request, from the key of the pull request.
  */
-export async function promptGroupAgents(group: PrGroup, keys: readonly string[], prompt: string, push: boolean): Promise<BatchSendResult[]> {
+export async function promptGroupAgents(
+    group: PrGroup,
+    keys: readonly string[],
+    prompt: string | ((key: string) => string),
+    push: boolean
+): Promise<BatchSendResult[]> {
     const loaded = await Promise.all(
         group.pullRequests.map(async pr => {
             try {
@@ -93,7 +99,16 @@ export async function promptGroupAgents(group: PrGroup, keys: readonly string[],
         ready.map(async ({ key, index, worktree, repoPath }): Promise<BatchSendResult> => {
             try {
                 if (!actions) throw new Error('ShipWarden did not load yet. Try again in a few seconds.');
-                const text = batchPrompt({ kind: 'group', title: group.name, pullRequests: list, index, recipients: targets.length, prompt, push });
+                const text = batchPrompt({
+                    kind: 'group',
+                    title: group.name,
+                    pullRequests: list,
+                    index,
+                    recipients: targets.length,
+                    prompt: typeof prompt === 'string' ? prompt : prompt(key),
+                    push,
+                    ownRequest: typeof prompt !== 'string'
+                });
                 await actions.promptAgent(worktree, text, { repoPath });
                 return { key };
             } catch (error) {

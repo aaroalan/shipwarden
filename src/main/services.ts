@@ -830,6 +830,7 @@ export function createServices({ window, mainFolder, onBrowserInput, separateDat
             approve: (request, signal) => mcp.approve(request, signal),
             sessions: () => (terminals.isConnected() ? terminalSessions() : Promise.resolve([])),
             plans: () => plans.list(),
+            groups: () => prGroups.list(),
             automations,
             automationDrafter,
             pullRequests: {

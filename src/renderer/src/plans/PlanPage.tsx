@@ -96,7 +96,8 @@ import { PromptAgentsCard, type PromptTarget } from '../components/PromptAgentsC
 import { collectionsQueryOptions, connectionsQueryOptions } from '../components/tasks/use-task-source';
 import { taskQueryKeys } from '../components/tasks/task-view-logic';
 import { loadCollectionTasks } from '../automations/engine';
-import { openPullRequestUrl } from '../pull-request-links';
+import { openPullRequest, openPullRequestUrl } from '../pull-request-links';
+import { GroupReviewCard } from '../components/GroupReviewCard';
 import { useNavigation } from '../app/navigation';
 import { agentStateStore } from '../terminal/agent-state-store';
 import { keyRoots } from '../query-client';
@@ -2077,6 +2078,7 @@ function PlanRun({ plan, project, repoLabel, repoColor, onOpenWorktree, onClosed
                                   : 'Drag a step to change the merge order in its repository.'}
                         </p>
                     )}
+                    {group && <GroupReviewCard group={group} withRun onOpenPullRequest={(repo, number) => openPullRequest(repo, number)} />}
                     <AddPullRequest plan={plan} repos={project.repos} />
                     <PlanPromptAgents plan={plan} repoLabel={repoLabel} />
                     <PlanDetails plan={plan} />

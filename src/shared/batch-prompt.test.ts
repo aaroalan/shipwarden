@@ -32,6 +32,12 @@ describe('batchPrompt', () => {
         expect(text).toContain('Do not push.');
     });
 
+    it('tells the agents that each one gets its own request', () => {
+        const text = batchPrompt({ kind: 'group', title: 'Login', pullRequests: prs, index: 0, recipients: 2, prompt: 'Fix 1.', push: true, ownRequest: true });
+        expect(text).toContain('get a request at the same time');
+        expect(text).not.toContain('same request');
+    });
+
     it('throws for an index outside the list', () => {
         expect(() => batchPrompt({ kind: 'plan', title: 'x', pullRequests: prs, index: 5, recipients: 1, prompt: 'x', push: true })).toThrow();
     });

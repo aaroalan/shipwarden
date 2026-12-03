@@ -25,6 +25,7 @@ const GROUPS: { prefix: string; title: string }[] = [
     { prefix: 'worktree', title: 'Worktrees' },
     { prefix: 'agent', title: 'Agents' },
     { prefix: 'plan', title: 'Plans' },
+    { prefix: 'group', title: 'PR groups' },
     { prefix: 'automation', title: 'Automations' },
     { prefix: 'pr', title: 'Pull requests' },
     { prefix: 'task', title: 'Tasks' }

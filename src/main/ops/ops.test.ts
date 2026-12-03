@@ -5,6 +5,7 @@ import type { PullRequest } from '@shared/github';
 import type { AgentPullRequestChange } from '@shared/mcp';
 import { OPS } from '@shared/ops';
 import { newPlan, newStep, type Plan } from '@shared/plans';
+import type { PrGroup } from '@shared/pr-groups';
 import type { Task, TaskStatus } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
 import type { ApprovalRequest } from '../mcp/approvals';
@@ -59,6 +60,36 @@ interface SetupOptions {
     plans?: Plan[];
     /** The answers of the automation agent, in order. */
     answers?: string[];
+    groups?: PrGroup[];
+}
+
+function group(change: Partial<PrGroup> = {}): PrGroup {
+    return {
+        id: 'g1',
+        name: 'Login group',
+        note: '',
+        planId: 'plan1',
+        pullRequests: [
+            { repo: { owner: 'o', name: 'app' }, number: 7, title: 'Add login' },
+            { repo: { owner: 'o', name: 'api' }, number: 3, title: 'Add the login API' }
+        ],
+        createdAt: 1,
+        updatedAt: 1,
+        lastReview: {
+            at: 500,
+            agent: 'Claude Code',
+            summary: 'The client and the API do not match.',
+            heads: {},
+            counts: {},
+            summaries: { 'o/api#3': 'The API is fine.' },
+            comments: [
+                { id: 'c1', key: 'o/app#7', path: 'src/login.ts', line: 12, side: 'RIGHT', lineText: 'call(user.id)', body: 'Use userId.' },
+                { id: 'c2', key: 'o/app#7', body: '`README.md`: Add the new field.', sentAt: 400 },
+                { id: 'c3', key: 'o/api#3', path: 'api.ts', line: 4, side: 'RIGHT', body: 'Rename the field.' }
+            ]
+        },
+        ...change
+    };
 }
 
 function setup(options: SetupOptions = {}) {
@@ -84,6 +115,7 @@ function setup(options: SetupOptions = {}) {
         },
         sessions: async () => options.sessions ?? [],
         plans: async () => options.plans ?? [plan()],
+        groups: async () => options.groups ?? [group()],
         automations: {
             list: async () => ({ folder: '/a', automations: options.automations ?? [], problems: [] }),
             save: async (value, previousId) => {
@@ -389,6 +421,49 @@ describe('the plan operations', () => {
         const { run } = setup({ plans: [plan(), plan({ id: 'plan2' })] });
         await expect(run('plan.get', { plan: 'Login plan' })).rejects.toThrow('plan1, plan2');
         expect((await run('plan.get', { plan: 'plan2' })).message).toContain('1. First');
+    });
+});
+
+describe('the PR group operations', () => {
+    it('returns the saved review with the comment IDs, also for the plan of the group', async () => {
+        const { run, approvals } = setup();
+        const result = await run('group.review.get', { group: 'Login plan' });
+        expect(result.message).toContain('The client and the API do not match.');
+        expect(result.message).toContain('## o/app#7: Add login  (2 comments)');
+        expect(result.message).toContain('[c1] src/login.ts:12');
+        expect(result.message).toContain('[c2] General  (sent)');
+        expect(result.message).toContain('The API is fine.');
+        expect((await run('group.review.get', { group: 'g1' })).message).toContain('[c3] api.ts:4');
+        expect(approvals).toEqual([]);
+    });
+
+    it('gives an error that lists the groups for a wrong group, and an error for a group without a review', async () => {
+        const { run } = setup({ groups: [group(), group({ id: 'g2', name: 'Other', planId: undefined, lastReview: undefined })] });
+        await expect(run('group.review.get', { group: 'nope' })).rejects.toThrow('"Login group" (g1), "Other" (g2)');
+        await expect(run('group.review.get', { group: 'Other' })).rejects.toThrow('has no review');
+    });
+
+    it('sends the comments that are not sent, after the approval', async () => {
+        const { run, pages, approvals } = setup();
+        await run('group.review.send', { group: 'Login group' });
+        expect(approvals[0]).toMatchObject({ tool: 'group.review.send' });
+        expect(approvals[0].summary).toContain('Send 2 comments');
+        expect(pages).toEqual([{ action: 'group.review.send', groupId: 'g1', commentIds: ['c1', 'c3'], push: true }]);
+    });
+
+    it('sends the selected comments, and refuses a wrong ID before the approval', async () => {
+        const { run, pages, approvals } = setup();
+        await expect(run('group.review.send', { group: 'g1', comments: ['c9'] })).rejects.toThrow('Its comments are: c1, c2, c3.');
+        expect(approvals).toEqual([]);
+        await run('group.review.send', { group: 'g1', comments: ['c2'], push: false });
+        expect(pages).toEqual([{ action: 'group.review.send', groupId: 'g1', commentIds: ['c2'], push: false }]);
+    });
+
+    it('asks for each clear of a review', async () => {
+        const { run, pages, approvals } = setup();
+        await run('group.review.clear', { group: 'g1' });
+        expect(approvals[0]).toMatchObject({ tool: 'group.review.clear', once: true });
+        expect(pages).toEqual([{ action: 'group.review.clear', groupId: 'g1' }]);
     });
 });
 
