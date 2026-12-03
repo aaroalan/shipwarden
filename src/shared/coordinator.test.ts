@@ -73,6 +73,10 @@ describe('coordinator runs', () => {
         expect(workerTitle('\n## Add the login page\nMore text.')).toBe('Add the login page');
         expect(workerBranch('Add the login/page!', 'lx2-k3x9ab')).toBe('worker/add-the-login-page-x9ab');
         expect(workerBranch('', 'abcd')).toBe('worker/task-abcd');
+        const template = 'story/{taskKey}/{taskShortDescription}';
+        expect(workerBranch('Add the login page', 'lx2-k3x9ab', { template, task: { taskId: '86b', key: 'ENG-9' } })).toBe('story/ENG-9/add-login-page');
+        expect(workerBranch('Add the login page', 'lx2-k3x9ab', { template })).toBe('story/x9ab/add-login-page');
+        expect(workerBranch('Fix it', 'abcd', { template: '{username}/{taskTitle}', username: 'jo' })).toBe('jo/fix-it');
         const prompt = workerPrompt({ task: 'Fix it.', coordinator: 'main', depth: 2, maxDepth: 2 });
         expect(prompt).toContain('Fix it.');
         expect(prompt).toContain('report_result');

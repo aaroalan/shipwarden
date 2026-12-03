@@ -140,6 +140,8 @@ export interface ShipWardenApi {
     git: {
         /** The local changes of a worktree: staged, unstaged and conflicted files, and the branch state. */
         changes(worktree: string): Promise<GitChanges>;
+        /** The pull request template of the repository of a worktree, or null when the repository has none. */
+        pullRequestTemplate(worktree: string): Promise<{ path: string; text: string } | null>;
         stage(worktree: string, paths: string[]): Promise<void>;
         unstage(worktree: string, paths: string[]): Promise<void>;
         /** The two versions of a changed file: HEAD and the index (staged), or the index and the working file (unstaged). */
@@ -1301,6 +1303,7 @@ export const IpcChannels = {
     usageChanged: 'usage:changed',
     updatesState: 'updates:state',
     gitChanges: 'git:changes',
+    gitPullRequestTemplate: 'git:pullRequestTemplate',
     gitStage: 'git:stage',
     gitUnstage: 'git:unstage',
     gitContents: 'git:contents',

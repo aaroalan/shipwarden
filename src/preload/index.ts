@@ -40,6 +40,7 @@ const api: ShipWardenApi = {
     },
     git: {
         changes: worktree => ipcRenderer.invoke(IpcChannels.gitChanges, worktree),
+        pullRequestTemplate: worktree => ipcRenderer.invoke(IpcChannels.gitPullRequestTemplate, worktree),
         stage: (worktree, paths) => ipcRenderer.invoke(IpcChannels.gitStage, worktree, paths),
         unstage: (worktree, paths) => ipcRenderer.invoke(IpcChannels.gitUnstage, worktree, paths),
         contents: (worktree, path, side, oldPath) => ipcRenderer.invoke(IpcChannels.gitContents, worktree, path, side, oldPath),

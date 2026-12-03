@@ -15,13 +15,15 @@ import {
     type DraftResult
 } from '@shared/drafts';
 import type { RepoRef } from '@shared/github';
+import type { PullRequestTask } from '@shared/pr-template';
+import type { TaskLink } from '@shared/tasks';
 import { agentForRepo, type AgentDefinition } from '@shared/settings';
 import type { Services } from '../services';
 import { repoRefOf } from './args';
 
 type AskIpcDependencies = Pick<
     Services,
-    'askRunner' | 'answers' | 'codeAnswers' | 'projectWorktrees' | 'settings' | 'certificates' | 'shellReady' | 'networkReady' | 'gitChanges'
+    'askRunner' | 'answers' | 'codeAnswers' | 'projectWorktrees' | 'settings' | 'certificates' | 'shellReady' | 'networkReady' | 'gitChanges' | 'tasks'
 >;
 
 /** Registers the IPC handlers of the "Ask agent" boxes and their saved answers. */
@@ -85,13 +87,19 @@ async function draft(deps: AskIpcDependencies, request: DraftRequest): Promise<D
     const draftSettings = resolveDraftSettings(settings.drafts, repoPath ? settings.repos[repoPath]?.drafts : undefined);
     const prompt =
         request?.kind === 'pullRequest'
-            ? pullRequestDraftPrompt({ ...(await deps.gitChanges.pullRequestDraftInput(cwd)), settings: draftSettings })
+            ? pullRequestDraftPrompt({ ...(await deps.gitChanges.pullRequestDraftInput(cwd)), ...(await linkedTask(deps, cwd)), settings: draftSettings })
             : commitDraftPrompt({ ...(await deps.gitChanges.commitDraftInput(cwd, request?.amend === true)), settings: draftSettings });
     const agent = agentForRepo(settings, repoPath);
     const answer = await runPrint(deps, String(request?.id ?? ''), agent, printCommand(agent.command), prompt, cwd);
     const text = cleanDraft(answer);
     if (!text) throw new Error(`${agent.name} gave an empty draft.`);
     return { agent: agent.name, text };
+}
+
+/** The task link of a worktree for a draft. A problem with the task links gives no task. */
+async function linkedTask(deps: AskIpcDependencies, worktree: string): Promise<{ task?: PullRequestTask }> {
+    const link = (await deps.tasks.allLinks().catch(() => ({}) as Record<string, TaskLink>))[worktree];
+    return link ? { task: link } : {};
 }
 
 /**

@@ -338,6 +338,14 @@ describe('the texts of a step', () => {
         expect(body).toContain('2. Toggle (web): **this pull request**');
         expect(body).not.toContain('Experiment');
     });
+
+    it('fills the pull request template of the repository', () => {
+        const body = pullRequestBody(current, 1, repoName, '## The Issue\n\n## The Solution\n\n## Testing Instructions\n');
+        expect(body).toMatch(/^## The Issue\n\nTask: \[ENG-7: Dark mode toggle\]\(https:\/\/tasks\/7\)\n\n## The Solution\n\nAdd a toggle\./);
+        expect(body).toContain('## Testing Instructions');
+        expect(body).toContain('---\n\nPart of the plan');
+        expect(body).toContain('2. Toggle (web): **this pull request**');
+    });
 });
 
 describe('duplicatePlan', () => {

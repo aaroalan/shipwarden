@@ -198,6 +198,12 @@ The main process connects to the helper socket when the helper runs (see "Backgr
   of "origin" (`origin/HEAD`, else `origin/main` or `origin/master`).
 - A pull request draft uses the template of the repository when it has one. `PULL_REQUEST_TEMPLATE_PATHS` lists the
   places of GitHub and Azure DevOps. The match ignores case. In a folder of templates, the first Markdown file applies.
+  The prompt also has the task link of the worktree, and tells the agent to put it in the place of the template for
+  the task (`hasTaskPlace`).
+- Without an agent, `fillPullRequestTemplate` (`src/shared/pr-template.ts`) fills a template: the task link goes after
+  a task label ("Ticket:") or under a task heading ("Issue"), and the summary goes under the first summary heading
+  ("Summary", "What changed", "Solution"). The pull request form starts with it (`git.pullRequestTemplate`), the plan
+  runner uses it for the body of each step, and `create_pull_request` uses it when the agent gives no body.
 - Settings › Agents has the global settings: Conventional Commits (on by default) and extra instructions for each
   kind. A repository adds its own instructions after the global ones, and it can change the Conventional Commits
   switch (`resolveDraftSettings`).

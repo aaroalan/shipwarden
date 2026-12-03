@@ -60,6 +60,11 @@ The settings of the plan:
 A pull request of a step in another repository shows as its web address in the body. The body lists the merge order of
 all pull requests of the plan. The plan page shows the merge order too.
 
+When the repository has a pull request template, the body uses it. The task link goes into the place of the template
+for the task: a label such as "Ticket:" or "Jira:", else a heading such as "Issue" or "Task". The step description goes
+into the first section with a heading such as "Summary", "What changed", or "Solution". The merge order goes at the
+end. Without a place for the task, the task link goes before the step description.
+
 The first pull request of the plan makes a PR group with the title of the plan. Each new pull request of the plan goes
 into the same group. "PR group" under the merge order opens the group. To make no group, turn off "Put the pull
 requests in a PR group" in the settings of the plan. When you delete the group, this setting goes off. See [PR groups](pr-groups.md).
@@ -159,6 +164,8 @@ remove its worktrees, branches, pull requests, or tasks.
 An agent can start worker agents with the MCP tool `start_worker`. ShipWarden keeps these workers as a plan of the
 project, with the title "Workers of <worktree>". Each worker is a step. The main process changes the run, and the plan
 runner of the page does not run it. The page of the run shows each worker with its status, branch, pull request, task,
-and report. "Open coordinator" opens the agent that started the workers. See
+and report. "Open coordinator" opens the agent that started the workers. The branch of a worker uses the branch
+template in Settings › Worktrees. The task key comes from the task of the coordinator worktree. Without that task, the
+key is the short ID of the worker. See
 [Coordinator and workers](mcp-server.md#coordinator-and-workers).
 

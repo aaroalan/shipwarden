@@ -10,8 +10,11 @@ import { MentionTextarea } from './MentionTextarea';
 import { MentionContext, mentionSourceOfRepo } from './mention-context';
 import { Button, Checkbox, Combobox, Input, RefreshButton, Select } from './ui';
 import { ciKeys } from '../github/ci-queries';
+import { keyRoots } from '../query-client';
 import { DraftButton } from './DraftButton';
 import { useTextDraft } from '../app/text-drafts';
+import { useTaskLinks } from '../app/task-links';
+import { fillPullRequestTemplate } from '@shared/pr-template';
 import { LocalWorkNotice } from './LocalWorkNotice';
 import type { GitChanges } from '@shared/git';
 
@@ -54,7 +57,17 @@ export function CreatePullRequest({
     const formKey = `pr-create:${targetKey(target)}:${status.branch}`;
     const bodyKey = `${formKey}:body`;
     const [title, setTitle] = useTextDraft(`${formKey}:title`, status.branch);
-    const [body, setBody] = useTextDraft(bodyKey);
+    // The description starts with the pull request template of the repository, with the task link of the worktree in
+    // its place for the task. The template does not change in a session, so it loads one time.
+    const template = useQuery({
+        queryKey: [...keyRoots.pullRequestTemplate, target],
+        queryFn: () => window.shipwarden.git.pullRequestTemplate(target as string),
+        enabled: typeof target === 'string',
+        staleTime: Number.POSITIVE_INFINITY
+    });
+    const task = useTaskLinks()[typeof target === 'string' ? target : ''];
+    const startBody = useMemo(() => (template.data ? fillPullRequestTemplate(template.data.text, task ? { task } : {}) : ''), [template.data, task]);
+    const [body, setBody] = useTextDraft(bodyKey, startBody);
     const [draft, setDraft] = useState(false);
     const [draftError, setDraftError] = useState<string>();
     // The base branch that the user chose, for the repository that gets the pull request. Undefined means the default
@@ -81,7 +94,7 @@ export function CreatePullRequest({
         mutationFn: ({ root, ...request }: { root: string } & NewPullRequest) => createPullRequest(root, request),
         onSuccess: () => {
             setTitle(status.branch);
-            setBody('');
+            setBody(startBody);
             setBaseChoice(undefined);
         }
     });
@@ -172,7 +185,15 @@ export function CreatePullRequest({
                     <div className="pr-create-row">
                         <Checkbox label="Draft" checked={draft} onChange={setDraft} disabled={busy} />
                         <span className="header-spacer" />
-                        <DraftButton worktree={target} kind="pullRequest" draftKey={bodyKey} current={body} disabled={busy} onError={setDraftError} />
+                        <DraftButton
+                            worktree={target}
+                            kind="pullRequest"
+                            draftKey={bodyKey}
+                            fallback={startBody}
+                            current={body === startBody ? '' : body}
+                            disabled={busy}
+                            onError={setDraftError}
+                        />
                     </div>
                     {(error ?? draftError) && <div className="form-error">{error ?? draftError}</div>}
                     <div className="row-buttons">

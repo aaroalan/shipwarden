@@ -1,4 +1,5 @@
 import { fence, MAX_PATCH } from './ask-agent';
+import { hasTaskPlace, taskLinkText, type PullRequestTask } from './pr-template';
 
 /**
  * The settings of the agent drafts of commit messages and pull request descriptions, for all repositories.
@@ -121,6 +122,8 @@ export interface PullRequestDraftInput {
     diff: string;
     /** The pull request template of the repository, if it has one. */
     template?: { path: string; text: string };
+    /** The task of the worktree, if it has one. */
+    task?: PullRequestTask;
     settings: ResolvedDraftSettings;
 }
 
@@ -169,6 +172,14 @@ export function commitDraftPrompt(input: CommitDraftInput): string {
     return parts.join('\n\n');
 }
 
+/** The part of the draft prompt about the task. The task link goes into the place of the template for the task. */
+function taskPart(task: PullRequestTask, templatePlace: boolean): string {
+    const link = taskLinkText(task);
+    return templatePlace
+        ? `The branch is for the task ${link}. The template has a place for the task, for example a "Ticket" label or an "Issue" section. Put the task link there.`
+        : `The branch is for the task ${link}. Put the task link in the description.`;
+}
+
 /** Returns the prompt for a pull request description draft. */
 export function pullRequestDraftPrompt(input: PullRequestDraftInput): string {
     const parts = [
@@ -178,6 +189,7 @@ export function pullRequestDraftPrompt(input: PullRequestDraftInput): string {
             : 'Write a short summary of the change, then a list of the main changes. Tell how to test the change when it is not clear.',
         'Write the description in Markdown. Tell why the change is necessary and what it changes. Do not repeat each line of the diff.'
     ];
+    if (input.task) parts.push(taskPart(input.task, !!input.template && hasTaskPlace(input.template.text)));
     if (input.commits.length) parts.push(`The commits of the branch, oldest first:\n\n${textBlock(input.commits.join('\n\n---\n\n'))}`);
     parts.push(`The changed files:\n\n${textBlock(input.stat.trimEnd())}`, `The diff:\n\n${diffBlock(input.diff)}`);
     parts.push(...instructionsPart(input.settings.pullRequestInstructions));
