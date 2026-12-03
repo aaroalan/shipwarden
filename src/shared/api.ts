@@ -615,6 +615,8 @@ export interface ShipWardenApi {
         importFromFile(): Promise<string | undefined>;
         /** Puts the export of the automation on the clipboard. */
         copyExport(id: string): Promise<void>;
+        /** Asks for a file name and writes the JSON text of a blueprint to it. Returns false when the user cancelled. */
+        saveBlueprintFile(fileName: string, text: string): Promise<boolean>;
         /** Returns the text of the clipboard. */
         readClipboard(): Promise<string>;
         /** The run history, the fired event keys and the times of the last schedule runs. */
@@ -1140,6 +1142,7 @@ export const IpcChannels = {
     automationsExportToFile: 'automations:exportToFile',
     automationsImportFromFile: 'automations:importFromFile',
     automationsCopyExport: 'automations:copyExport',
+    automationsSaveBlueprintFile: 'automations:saveBlueprintFile',
     automationsReadClipboard: 'automations:readClipboard',
     automationsRuns: 'automations:runs',
     automationsCountTokens: 'automations:countTokens',

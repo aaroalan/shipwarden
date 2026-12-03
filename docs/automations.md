@@ -84,6 +84,72 @@ shipwarden automation create "Each weekday at 9:00, start an agent that reviews 
 - In the CLI, `--draft` shows the automation and its JSON, and does not save it.
 - The agent does not write secret values. An HTTP request uses `{{secret.NAME}}`. Set the value in the editor.
 
+## Factory and blueprints
+
+A factory is a set of automations that move work from a new task to a merged pull request. The **Factory** section of
+the Automations view shows the line as seven stations, in order:
+
+| Station | What occurs | Triggers on the station | Template that fills an empty station |
+|---|---|---|---|
+| Intake | New tasks start agents. | Task matches. A schedule or a task button that starts an agent or queues a task. | Start agents on matching tasks |
+| Build | ShipWarden helps the agents while they work. | Agent needs input, worktrees change the same files, plan usage reached | Warn about shared files |
+| Pull request | A finished agent opens a pull request. | Agent done | Open a pull request |
+| CI | Agents fix the failed checks. | CI failed | Fix failed CI |
+| Review | Agents answer the review comments. | Comment on a pull request | Address review comments |
+| Merge | Agents resolve the merge conflicts. | Merge conflicts | Resolve merge conflicts |
+| Cleanup | After the merge, the task closes and the worktree goes away. | Pull request merged | Clean up after merge |
+
+Each station shows its automations and a state: **On**, **Dry run**, **Needs setup** (an automation needs a value, for
+example a repository), **Off**, or **Empty**. An empty station has a dashed border and an **Add** button. **Add** opens
+the editor with the template of the station. Click the name of an automation to edit it. An automation that is not on
+a station, for example a daily summary, shows only in the list.
+
+### Blueprints
+
+A blueprint is a set of automations that work together. Select **Blueprints** in the Factory section. While you have no
+automations, the blueprints show at once. ShipWarden has these blueprints:
+
+| Blueprint | Automations |
+|---|---|
+| Ticket to pull request | All seven stations: a task with the label "agent" starts an agent, and the agents work until the merge. |
+| Keep pull requests green | You start the agents. The agents fix failed CI, answer review comments, and resolve conflicts. |
+| Review desk | The agents do not change code. Each weekday morning, they review the open pull requests and summarize the changes into the Scratch Pad. |
+| Stay informed | Notifications when an agent waits, when CI fails, and when the plan usage is at 80%. No automation changes code. |
+
+Select **Use**, then:
+
+1. Clear the automations that you do not want. An automation with the same name and trigger as one of your
+   automations is skipped, so a second apply makes no copies.
+2. Add the repositories. The pull request and agent automations act only on these repositories. Without a repository,
+   they act on all repositories. A task or schedule automation uses the first repository.
+3. Select **Ask before each run** to make each run wait for your approval.
+4. Select **Create**.
+
+The new automations start in "Dry run": they record what they would do, and do nothing. Read their runs in the history,
+then turn each one on. An automation that needs more values starts "Off", and its station shows **Needs setup**. For
+example, "Start agents on matching tasks" needs a task manager and a collection. Open it, and select them.
+
+### Share a blueprint
+
+Select **Export…** in the Factory section. Give the blueprint a name and a description, and select its automations.
+Then select **Copy** or **Save to a file…**. The text has the kind `shipwarden.blueprint` and the portable part of each
+automation. It has no paths, no IDs of your Mac, no secrets, and no status.
+
+To use a blueprint of a different user, select **Import** in the header of the view. The import reads an automation or
+a blueprint from a file or from the clipboard. A blueprint opens in the same card as a built-in blueprint.
+
+### In a terminal or an agent
+
+| CLI | MCP tool | Does |
+|---|---|---|
+| `shipwarden factory map` | `factory_map` | Shows the stations, their automations, and their states. For an empty station, it gives the template. |
+| `shipwarden blueprint list` | `blueprint_list` | Lists the built-in blueprints. |
+| `shipwarden blueprint get <blueprint>` | `blueprint_get` | Returns the JSON of a built-in blueprint. |
+| `shipwarden blueprint apply <blueprint>` | `blueprint_apply` | Creates the automations of a built-in blueprint, or of a blueprint in `--json`. Takes `--repo`, `--careful`, `--only`, and `--status`. |
+| `shipwarden blueprint export <name>` | `blueprint_export` | Returns the JSON of a blueprint with your automations that are on or in dry run, or with `--automation`. |
+
+`blueprint apply` asks for your approval, as the other write commands do.
+
 ## Triggers
 
 | Type | Occurs when | Fields |

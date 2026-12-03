@@ -537,6 +537,50 @@ describe('automation.create', () => {
     });
 });
 
+describe('the factory and blueprint operations', () => {
+    it('shows the stations and the gaps of the factory', async () => {
+        const { run } = setup({ automations: [automation({})] });
+        const result = await run('factory.map');
+        expect(result.message).toContain('4. CI (on): Fix CI [on]');
+        expect(result.message).toContain('1. Intake (GAP): New tasks start agents. Template that fills it: "Start agents on matching tasks".');
+        expect(result.message).toContain('6 of 7 stations have no automation.');
+        expect(result.stations).toContainEqual(expect.objectContaining({ station: 'merge', state: 'missing', suggestion: 'resolve-conflicts' }));
+    });
+
+    it('applies a built-in blueprint, skips the automations that exist, and keeps the task automation off', async () => {
+        const { run, saved, approvals } = setup({ automations: [automation({ name: 'Fix failed CI' })] });
+        const result = await run('blueprint.apply', { blueprint: 'Ticket to pull request', repo: ['api'], careful: true });
+        expect(approvals[0].summary).toContain('Create 6 automations from the blueprint "Ticket to pull request" in api (dry-run)');
+        expect(approvals[0].summary).toContain('Skip: Fix failed CI.');
+        const values = saved.map(item => item.value as Automation);
+        expect(values).toHaveLength(6);
+        expect(values.every(item => item.limits.approval === 'ask')).toBe(true);
+        expect(values.find(item => item.trigger.type === 'pr.conflict')).toMatchObject({ status: 'dry-run', binding: { repos: ['/r/api'] } });
+        expect(values.find(item => item.trigger.type === 'task.new')).toMatchObject({ status: 'off' });
+        expect(result.problems).toEqual({ 'start-agents-on-matching-tasks': ['Select a task manager and a collection.'] });
+    });
+
+    it('applies the JSON of an exported blueprint', async () => {
+        const { run, saved } = setup({ automations: [automation({})] });
+        const exported = await run('blueprint.export', { name: 'Team line', description: 'Our setup.' });
+        expect(exported.message).toContain('"kind": "shipwarden.blueprint"');
+        expect(exported.message).not.toContain('binding');
+        await expect(run('blueprint.apply', { json: exported.message })).rejects.toThrow('has all automations of "Team line" already');
+        const other = setup();
+        await other.run('blueprint.apply', { json: exported.message, status: 'off' });
+        expect(other.saved[0].value).toMatchObject({ id: 'fix-ci', name: 'Fix CI', status: 'off' });
+        expect(saved).toEqual([]);
+    });
+
+    it('gives the valid names in its errors', async () => {
+        const { run } = setup();
+        await expect(run('blueprint.apply', { blueprint: 'nope' })).rejects.toThrow('The built-in blueprints are: ticket-to-pull-request');
+        await expect(run('blueprint.apply', { blueprint: 'stay-informed', only: ['Nothing'] })).rejects.toThrow('Its automations are: Tell me when');
+        await expect(run('blueprint.apply', { json: '{"kind":"shipwarden.automation"}' })).rejects.toThrow('not a ShipWarden blueprint');
+        await expect(run('blueprint.export', { name: 'Empty' })).rejects.toThrow('No automation is "on" or "dry-run"');
+    });
+});
+
 describe('the pull request operations', () => {
     it('approves the pull request of the worktree', async () => {
         const { run, prCalls, changes } = setup();

@@ -475,6 +475,71 @@ export const OPS: readonly OpSpec[] = [
         params: [AUTOMATION, WORKTREE]
     },
 
+    /* The factory and its blueprints ---------------------------------------------------------------------------------- */
+    {
+        name: 'factory.map',
+        title: 'Show the factory map',
+        description:
+            'Shows the stations of the factory in order: intake, build, pull request, CI, review, merge, and cleanup. For each station, it shows the automations and the state. A station without an automation is a gap. The result also gives the automation template that fills each gap.',
+        kind: 'read',
+        params: []
+    },
+    {
+        name: 'blueprint.list',
+        title: 'List the blueprints',
+        description: 'Lists the built-in blueprints. A blueprint is a set of automations that work together. Use blueprint.apply to create its automations.',
+        kind: 'read',
+        params: []
+    },
+    {
+        name: 'blueprint.get',
+        title: 'Get a blueprint',
+        description: 'Returns the JSON of a built-in blueprint with all its automations. You can change the JSON and give it to blueprint.apply.',
+        kind: 'read',
+        params: [{ name: 'blueprint', type: 'string', required: true, positional: true, description: 'The blueprint: its ID or its name.' }]
+    },
+    {
+        name: 'blueprint.apply',
+        title: 'Apply a blueprint',
+        description:
+            'Creates the automations of a blueprint. Give a built-in blueprint in "blueprint", or the JSON of a blueprint in "json". The new automations start in "dry-run": they record what they would do, and do nothing. An automation with the same name and trigger as an automation that exists is skipped. An automation that needs more values, for example a task collection, starts "off". Use the Automations view or automation.save to add these values.',
+        kind: 'write',
+        params: [
+            { name: 'blueprint', type: 'string', positional: true, description: 'A built-in blueprint: its ID or its name. Do not give it with "json".' },
+            {
+                name: 'json',
+                type: 'json',
+                description:
+                    'The JSON of a blueprint, as blueprint.export or blueprint.get returns it. In the CLI, give @file to read a file. Do not give it with "blueprint".'
+            },
+            {
+                name: 'repo',
+                type: 'strings',
+                description:
+                    'A repository of the automations: its folder or its folder name. Without it, the pull request and agent automations act on all repositories, and the task and schedule automations start "off".'
+            },
+            { name: 'careful', type: 'boolean', description: 'True: each run of each automation waits for the approval of the user.' },
+            { name: 'only', type: 'strings', description: 'An automation of the blueprint to create: its ID or its name. Without it, all automations.' },
+            { name: 'status', type: 'string', enum: ['dry-run', 'off'], description: 'The status of the new automations. The default is "dry-run".' }
+        ]
+    },
+    {
+        name: 'blueprint.export',
+        title: 'Export a blueprint',
+        description:
+            'Returns the JSON of a blueprint with automations that exist. The JSON contains no paths, no secrets, and no status, so a different user can import it with blueprint.apply.',
+        kind: 'read',
+        params: [
+            { name: 'name', type: 'string', required: true, positional: true, description: 'The name of the blueprint.' },
+            { name: 'description', type: 'string', description: 'What the blueprint does, for the user that imports it.' },
+            {
+                name: 'automation',
+                type: 'strings',
+                description: 'An automation to put in the blueprint: its ID or its name. Without it, all automations that are "on" or "dry-run".'
+            }
+        ]
+    },
+
     /* Pull requests ---------------------------------------------------------------------------------------------------- */
     {
         name: 'pr.list',

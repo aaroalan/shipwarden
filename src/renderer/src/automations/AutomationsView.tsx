@@ -6,6 +6,7 @@ import {
     ChevronDown,
     CircleX,
     Clock,
+    Download,
     Files,
     FlaskConical,
     FolderOpen,
@@ -14,6 +15,7 @@ import {
     GitMerge,
     GitPullRequest,
     Hourglass,
+    LayoutTemplate,
     LoaderCircle,
     MessageSquare,
     MoreHorizontal,
@@ -52,6 +54,7 @@ import {
     type AutomationTemplate,
     type RunStatus
 } from '@shared/automations';
+import { isBlueprintText, parseBlueprint, type Blueprint } from '@shared/blueprints';
 import { pluralize } from '@shared/format';
 import type { AppSettings } from '@shared/settings';
 import { confirmDialog } from '../components/ConfirmDialog';
@@ -63,6 +66,8 @@ import { radioGroupKeys } from '../components/keyboard';
 import { useUsage } from '../usage-query';
 import { errorText } from '../util';
 import { AutomationDescribe } from './AutomationDescribe';
+import { BlueprintApply, BlueprintExport, BlueprintGallery } from './BlueprintCards';
+import { FactoryMap } from './FactoryMap';
 import { AutomationEditor, STATUS_OPTIONS } from './AutomationEditor';
 import { LimitField } from './LimitField';
 import { patchRunState, removeAutomation, saveAutomation, useAutomationList, useAutomationRuns } from './automation-queries';
@@ -105,6 +110,9 @@ interface Editing {
     /** The automation of "Describe it…": the agent that wrote it, and the problems of its binding. */
     drafted?: { agent: string; problems: string[] };
 }
+
+/** The blueprint card under the header: the gallery, the apply step of one blueprint, or the export. */
+type BlueprintPanel = { kind: 'gallery' } | { kind: 'apply'; blueprint: Blueprint; imported: boolean } | { kind: 'export' };
 
 /** Returns the template with an ID. Other IDs, for example "blank", give the empty automation. */
 function templateOf(id: string): AutomationTemplate {
@@ -158,6 +166,9 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
     const [describing, setDescribing] = useState(false);
     /** The text of "Describe it…". It stays when the user goes back from the editor, so a change is quick. */
     const [description, setDescription] = useState('');
+    const [panel, setPanel] = useState<BlueprintPanel>();
+    /** True after the user closed the gallery that shows while there are no automations. */
+    const [galleryClosed, setGalleryClosed] = useState(false);
     const automationSettings = settings.automations;
     const ids = list.automations.map(item => item.id);
 
@@ -209,6 +220,8 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         );
         if (!choice) return;
         if (choice === 'describe') {
+            setPanel(undefined);
+            setGalleryClosed(true);
             setDescribing(true);
             return;
         }
@@ -227,6 +240,11 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         await act(async () => {
             const text = choice === 'file' ? await api.importFromFile() : await api.readClipboard();
             if (text === undefined) return;
+            if (isBlueprintText(text)) {
+                setDescribing(false);
+                setPanel({ kind: 'apply', blueprint: parseBlueprint(text), imported: true });
+                return;
+            }
             setEditing({ automation: importedAutomation(parseAutomationImport(text), ids), imported: true });
         });
     };
@@ -308,6 +326,14 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
 
     const openEditor = (automation: Automation) => setEditing({ automation: structuredClone(automation), previousId: automation.id });
 
+    const closePanel = () => {
+        setPanel(undefined);
+        setGalleryClosed(true);
+    };
+    /** The open blueprint card. While there are no automations, the gallery shows until the user closes it. */
+    const shownPanel: BlueprintPanel | undefined =
+        panel ?? (loaded && list.automations.length === 0 && !galleryClosed && !describing ? { kind: 'gallery' } : undefined);
+
     const pending = state.runs.filter(run => run.status === 'pending');
     const history = state.runs.filter(run => run.status !== 'pending').slice(0, HISTORY_SIZE);
     const overUsage = usageAboveLimit(usage, automationSettings.pauseAtUsage);
@@ -372,6 +398,50 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                                 setDescription('');
                             }}
                             onDrafted={({ agent, automation, problems }) => setEditing({ automation, drafted: { agent, problems } })}
+                        />
+                    )}
+                    {shownPanel?.kind === 'gallery' && (
+                        <BlueprintGallery
+                            onClose={closePanel}
+                            onUse={blueprint => {
+                                setDescribing(false);
+                                setPanel({ kind: 'apply', blueprint, imported: false });
+                            }}
+                        />
+                    )}
+                    {shownPanel?.kind === 'apply' && (
+                        <BlueprintApply
+                            key={shownPanel.blueprint.id}
+                            blueprint={shownPanel.blueprint}
+                            imported={shownPanel.imported}
+                            automations={list.automations}
+                            repos={repos}
+                            repoLabel={repoLabel}
+                            onBack={shownPanel.imported ? undefined : () => setPanel({ kind: 'gallery' })}
+                            onClose={closePanel}
+                            onApplied={({ created, skipped, needsSetup }) => {
+                                closePanel();
+                                setError(undefined);
+                                setNotice(
+                                    [
+                                        `Created ${pluralize(created.length, 'automation')} from "${shownPanel.blueprint.name}". They are dry runs: they record what they would do, and do nothing. Turn each one on when its runs are correct.`,
+                                        needsSetup.length > 0 ? `Edit these first, because they need more values: ${needsSetup.join(', ')}.` : '',
+                                        skipped.length > 0 ? `You have these already: ${skipped.join(', ')}.` : ''
+                                    ]
+                                        .filter(Boolean)
+                                        .join(' ')
+                                );
+                            }}
+                        />
+                    )}
+                    {shownPanel?.kind === 'export' && (
+                        <BlueprintExport
+                            automations={list.automations}
+                            onClose={closePanel}
+                            onDone={message => {
+                                closePanel();
+                                setNotice(message);
+                            }}
                         />
                     )}
                     <InlineTip id="automations" />
@@ -508,7 +578,33 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                         </section>
                     )}
 
+                    <FactoryMap
+                        automations={list.automations}
+                        repos={repos}
+                        onOpen={openEditor}
+                        onAdd={templateId => setEditing({ automation: automationFromTemplate(templateOf(templateId), ids) })}
+                        actions={
+                            <>
+                                {list.automations.length > 0 && (
+                                    <Button icon={<Download size={14} />} onClick={() => setPanel({ kind: 'export' })}>
+                                        Export…
+                                    </Button>
+                                )}
+                                <Button
+                                    icon={<LayoutTemplate size={14} />}
+                                    onClick={() => {
+                                        setDescribing(false);
+                                        setPanel({ kind: 'gallery' });
+                                    }}
+                                >
+                                    Blueprints
+                                </Button>
+                            </>
+                        }
+                    />
+
                     <section className="automations-section">
+                        <h2 className="automations-section-title">All automations</h2>
                         {list.automations.length > 0 && (
                             <div className="automations-toolbar">
                                 <ButtonGroup size="lg" role="radiogroup" label="Show automations" onKeyDown={radioGroupKeys}>
@@ -524,7 +620,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                         )}
                         {list.automations.length === 0 ? (
                             <EmptyState icon={Zap} title="No automations yet" size="compact">
-                                Select "New automation" to start from a template, or to describe it in your words.
+                                Start from a blueprint, add an automation to a station of the factory, or select "New automation".
                             </EmptyState>
                         ) : shown.length === 0 ? (
                             <p className="automations-none">No automations match the filter.</p>

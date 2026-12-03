@@ -1097,9 +1097,13 @@ export function bindingProblems(automation: Automation, knownRepos: readonly str
 
 /** Returns the JSON text of the portable part of an automation. It has no paths and no IDs of this Mac. */
 export function exportAutomation(automation: AutomationDefinition): string {
+    return `${JSON.stringify({ kind: AUTOMATION_KIND, ...portableDefinition(automation) }, null, 2)}\n`;
+}
+
+/** Returns the clean portable part of an automation, without the status, the binding, and the chat connections. */
+export function portableDefinition(automation: AutomationDefinition): AutomationDefinition {
     const normalized = normalizeDefinition(automation);
-    const definition = { ...normalized, actions: withoutConnections(normalized.actions) };
-    return `${JSON.stringify({ kind: AUTOMATION_KIND, ...definition }, null, 2)}\n`;
+    return { ...normalized, actions: withoutConnections(normalized.actions) };
 }
 
 /** Removes the connections of the "Post to a chat channel" actions. A connection ID is local to this Mac. */

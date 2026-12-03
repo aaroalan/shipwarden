@@ -822,7 +822,7 @@ interface RepoTagsProps {
 }
 
 /** The repositories of a worktree automation: a tag for each selected repository, and a searchable list to add more. */
-function RepoTags({ repos, selected, repoLabel, onChange }: RepoTagsProps) {
+export function RepoTags({ repos, selected, repoLabel, onChange }: RepoTagsProps) {
     const [openRequest, setOpenRequest] = useState(0);
     return (
         <div className="automation-tag-field">

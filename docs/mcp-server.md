@@ -143,6 +143,7 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 | Steps of a plan | `plan_step_add`, `plan_step_update`, `plan_step_remove`, `plan_step_move`, `plan_step_continue`, `plan_step_done`, `plan_step_skip` |
 | PR groups | `group_review_get`, `group_review_send`, `group_review_clear` |
 | Automations | `automation_list`, `automation_get`, `automation_create`, `automation_save`, `automation_status`, `automation_remove`, `automation_run` |
+| Factory and blueprints | `factory_map`, `blueprint_list`, `blueprint_get`, `blueprint_apply`, `blueprint_export` |
 | Pull requests | `pr_list`, `pr_get`, `pr_checks`, `pr_stack`, `pr_review`, `pr_merge`, `pr_update`, `pr_reply` |
 | Tasks | `task_connections`, `task_list`, `task_get`, `task_create`, `task_update`, `task_status`, `task_comment` |
 
@@ -162,6 +163,8 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 - `automation_get` returns the JSON of an automation. Change it, and give it to `automation_save`.
 - `automation_create` makes an automation from a description in natural language. See
   [Create from a description](automations.md#create-from-a-description).
+- `factory_map` shows the stations of the factory and the gaps. `blueprint_apply` creates the automations of a
+  blueprint in dry-run. See [Factory and blueprints](automations.md#factory-and-blueprints).
 - An agent cannot stop its own session with `agent_stop`.
 - The window of ShipWarden must be open for the tools that act on agent tabs, worktrees, plans, and the automation
   engine.

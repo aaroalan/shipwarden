@@ -14441,6 +14441,186 @@ button.pr-summary-cell:hover {
     font-size: 12.5px;
 }
 
+/* The factory map: the stations of the line, in order. The tiles wrap on a narrow window. */
+.factory-map-description {
+    margin: 2px 0 0;
+}
+
+.factory-map-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.factory-map {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.factory-station {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: var(--card);
+}
+
+/* An empty station has a dashed border and no fill, as an empty column (docs/design, board 4). */
+.factory-station.empty {
+    border-style: dashed;
+    background: transparent;
+}
+
+.factory-station-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.factory-station-number {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.factory-station-label {
+    margin-right: auto;
+    color: var(--text-strong);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.factory-station-description {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.factory-station-automations {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: auto 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.factory-station-automation {
+    display: block;
+    max-width: 100%;
+    padding: 2px 0;
+    overflow: hidden;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.factory-station-automation:hover {
+    color: var(--text-strong);
+    text-decoration: underline;
+}
+
+.factory-station-automation.off {
+    color: var(--muted);
+}
+
+.factory-station-add {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: auto;
+}
+
+/* The blueprint cards: the gallery, the apply step, and the export. */
+.blueprint-card {
+    margin: 0 0 16px;
+}
+
+.blueprint-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.blueprint-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+}
+
+.blueprint-row-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.blueprint-row-name {
+    color: var(--text-strong);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.blueprint-row-description {
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.blueprint-row-meta {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.blueprint-items {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.blueprint-item-note {
+    color: var(--warning);
+}
+
+.blueprint-card .form-error {
+    margin: 10px 0 0;
+}
+
+/* The note goes at the left of the footer. The buttons stay at the right. */
+.blueprint-footer-note {
+    margin-right: auto;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.blueprint-export-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
 .automation-notice {
     margin: 0 0 16px;
     padding: 8px 12px;

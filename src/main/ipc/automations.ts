@@ -1,7 +1,8 @@
 import { writeFile, readFile } from 'fs/promises';
 import { clipboard, dialog, ipcMain, shell } from 'electron';
 import { IpcChannels } from '@shared/api';
-import { isAutomationId, type AutomationRun } from '@shared/automations';
+import { isAutomationId, slugId, type AutomationRun } from '@shared/automations';
+import { blueprintText, parseBlueprint } from '@shared/blueprints';
 import { approvalMessage } from '../push/push-notifier';
 import type { Services } from '../services';
 import type { RunChange } from '../automations/automation-store';
@@ -53,7 +54,7 @@ export function registerAutomationIpc({
     });
     ipcMain.handle(IpcChannels.automationsImportFromFile, async () => {
         const result = await showOpenDialog(window.get(), {
-            title: 'Import an Automation',
+            title: 'Import an Automation or a Blueprint',
             buttonLabel: 'Import',
             properties: ['openFile'],
             filters: [
@@ -68,6 +69,21 @@ export function registerAutomationIpc({
         return content.toString('utf8');
     });
     ipcMain.handle(IpcChannels.automationsCopyExport, async (_event, id: unknown) => clipboard.writeText(await automations.exportText(String(id))));
+    ipcMain.handle(IpcChannels.automationsSaveBlueprintFile, async (_event, fileName: unknown, text: unknown) => {
+        // The file gets the clean text of the blueprint, so a wrong value from the page cannot go into the file.
+        const blueprint = parseBlueprint(String(text));
+        const current = window.get();
+        const options: Electron.SaveDialogOptions = {
+            title: 'Export the Blueprint',
+            buttonLabel: 'Export',
+            defaultPath: `${slugId(String(fileName))}.blueprint.json`,
+            filters: [{ name: 'JSON', extensions: ['json'] }]
+        };
+        const result = current ? await dialog.showSaveDialog(current, options) : await dialog.showSaveDialog(options);
+        if (result.canceled || !result.filePath) return false;
+        await writeFile(result.filePath, blueprintText(blueprint), 'utf8');
+        return true;
+    });
     ipcMain.handle(IpcChannels.automationsReadClipboard, async () => (await clipboard.readText()).slice(0, MAX_IMPORT_BYTES));
     const tokens = new TokenCounter();
     ipcMain.handle(IpcChannels.automationsCountTokens, (_event, transcript: unknown, from: unknown, to: unknown) =>

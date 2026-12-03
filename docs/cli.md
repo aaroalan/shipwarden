@@ -40,6 +40,8 @@ one command.
 | Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
 | PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--no-push]`, `group review clear <group>` |
 | Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation remove <automation>`, `automation run <automation>` |
+| Factory | `factory map` |
+| Blueprints | `blueprint list`, `blueprint get <blueprint>`, `blueprint apply [blueprint] [--json <json>]`, `blueprint export <name>` |
 | Pull requests | `pr list`, `pr get [number]`, `pr checks [number]`, `pr stack [number]`, `pr review [number] --event <approve\|request-changes\|comment>`, `pr merge [number]`, `pr update [number]`, `pr reply [number] --comment <id> --body <text>` |
 | Tasks | `task connections`, `task list`, `task get`, `task create <title>`, `task update`, `task status <status>`, `task comment <body>` |
 | Other | `skill [install [--dir <folder>]]` |
@@ -71,6 +73,14 @@ shipwarden group review send "Login plan" --comments c1 --comments c3
 
 # Turn an automation off.
 shipwarden automation status nightly-review off
+
+# Show the stations of the factory and its gaps. Then fill the line with a blueprint for the api repository.
+shipwarden factory map
+shipwarden blueprint apply ticket-to-pull-request --repo api --careful
+
+# Share your automations as a blueprint. A teammate applies the file.
+shipwarden blueprint export "Team line" --description "Our setup" > team-line.blueprint.json
+shipwarden blueprint apply --json @team-line.blueprint.json --repo web
 ```
 
 Values:

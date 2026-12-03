@@ -281,6 +281,7 @@ const api: ShipWardenApi = {
         exportToFile: id => ipcRenderer.invoke(IpcChannels.automationsExportToFile, id),
         importFromFile: () => ipcRenderer.invoke(IpcChannels.automationsImportFromFile),
         copyExport: id => ipcRenderer.invoke(IpcChannels.automationsCopyExport, id),
+        saveBlueprintFile: (fileName, text) => ipcRenderer.invoke(IpcChannels.automationsSaveBlueprintFile, fileName, text),
         readClipboard: () => ipcRenderer.invoke(IpcChannels.automationsReadClipboard),
         runs: () => ipcRenderer.invoke(IpcChannels.automationsRuns),
         countTokens: (transcript, from, to) => ipcRenderer.invoke(IpcChannels.automationsCountTokens, transcript, from, to),
