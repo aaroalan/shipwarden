@@ -2,6 +2,7 @@ import type { BranchStatus, CheckRun, NewPullRequest, PullRequest, PullRequestCh
 import { WATCH_EVENTS, type AgentPullRequestChange, type McpToolName, type McpWatch, type McpWriteTool } from '@shared/mcp';
 import type { Task, TaskComment, TaskLink, TaskSource, TaskStatus } from '@shared/tasks';
 import type { WorktreeOverlap } from '@shared/worktree-overlap';
+import { fillPullRequestTemplate } from '@shared/pr-template';
 import { MAX_PAGE_ELEMENTS, type ElementTarget, type PageRead } from '@shared/agent-page';
 import { OPS, opInputSchema, opOfTool, opToolName, type OpSpec } from '@shared/ops';
 import type { CliResult } from '@shared/cli';
@@ -37,6 +38,8 @@ export interface McpPullRequests {
     status(worktree: string): Promise<BranchStatus | null>;
     /** Creates a pull request from the branch of the worktree. Returns its number. */
     create(worktree: string, request: NewPullRequest): Promise<number>;
+    /** The pull request template of the repository of the worktree, or undefined when the repository has none. */
+    template(worktree: string): Promise<{ path: string; text: string } | undefined>;
     change(worktree: string, number: number, change: PullRequestChange): Promise<void>;
     /** Adds a reply to the review thread of the comment. `commentId` is the REST ID of a comment in the thread. */
     reply(worktree: string, number: number, commentId: number, body: string): Promise<void>;
@@ -259,12 +262,16 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         name: 'create_pull_request',
         title: 'Create a pull request',
         description:
-            'Creates a pull request from the branch of this worktree. Push the branch first. The first call in a worktree needs the approval of the user.',
+            'Creates a pull request from the branch of this worktree. Push the branch first. When the repository has a pull request template, use the structure of the template in the body. Put the task link of this worktree in the place of the template for the task, for example a "Ticket" label or an "Issue" section. The first call in a worktree needs the approval of the user.',
         inputSchema: {
             type: 'object',
             properties: {
                 title: { type: 'string', description: 'The title of the pull request.' },
-                body: { type: 'string', description: 'The description in Markdown. The default is empty.' },
+                body: {
+                    type: 'string',
+                    description:
+                        'The description in Markdown. The default is the pull request template of the repository, with the task link of this worktree. Without a template, the default is empty.'
+                },
                 base: { type: 'string', description: 'The branch to merge into. The default is the default branch of the repository.' },
                 draft: { type: 'boolean', description: 'True makes a draft pull request. The default is false.' }
             },
@@ -917,7 +924,7 @@ export class McpTools implements ToolHost {
 
     private async createPullRequest(args: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
         const title = requiredText(args, 'title');
-        const body = typeof args.body === 'string' ? args.body : '';
+        const given = typeof args.body === 'string' ? args.body : '';
         const base = optionalText(args, 'base');
         const draft = args.draft === true;
         const status = await this.branchStatus(context.worktree);
@@ -932,12 +939,21 @@ export class McpTools implements ToolHost {
             `${draft ? 'Create a draft pull request' : 'Create a pull request'} "${clip(title)}" from ${status.branch}${base ? ` into ${base}` : ''}`,
             context
         );
+        const body = given.trim() ? given : await this.templateBody(context.worktree);
         const number = await this.service.pullRequests.create(context.worktree, { title, body, draft, ...(base ? { base } : {}) });
         // One request gives the address for the agent and the new state for the page.
         const after = await this.service.pullRequests.status(context.worktree).catch(() => null);
         if (after) this.service.pullRequests.changed({ kind: 'created', worktree: context.worktree, status: after });
         const pr = after?.pullRequest?.number === number ? after.pullRequest : undefined;
         return jsonResult({ number, ...(pr ? { url: pr.url, isDraft: pr.isDraft, base: pr.baseRefName } : {}) });
+    }
+
+    /** The body of a pull request without a body from the agent: the template with the task link, or empty text. */
+    private async templateBody(worktree: string): Promise<string> {
+        const template = await this.service.pullRequests.template(worktree).catch(() => undefined);
+        if (!template) return '';
+        const linked = await this.service.linkedTask(worktree).catch(() => undefined);
+        return fillPullRequestTemplate(template.text, linked ? { task: linked.link } : {});
     }
 
     private async updatePullRequest(args: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {

@@ -2,6 +2,8 @@ import type { AgentState } from './agents';
 import { newPlanId, type Plan, type PlanStep, type StepPullRequest } from './plans';
 import type { TerminalSession } from './terminal';
 import { branchFromName } from './worktrees';
+import { branchValues, renderBranchTemplate } from './branch-template';
+import type { TaskLink } from './tasks';
 
 /**
  * Coordinator runs: an agent (the coordinator) splits a large task and starts worker agents with the MCP tool
@@ -68,16 +70,36 @@ export function depthError(callerDepth: number, maxDepth: number): string | unde
     return `This agent is a worker at depth ${callerDepth}, and the limit is ${maxDepth}. ${levels} Do the work in this worktree, or ask the user to change Settings › Agents › Worker depth.`;
 }
 
-/** Returns the branch of a new worker, for example "worker/add-the-login-page-k3x9". */
-export function workerBranch(title: string, id: string): string {
-    const name = branchFromName(title)
-        .replace(/\//g, '-')
-        .slice(0, 40)
-        .replace(/[-.]+$/, '');
+/** The branch template and its values for `workerBranch`. */
+export interface WorkerBranchTemplate {
+    /** The branch template in Settings › Worktrees. */
+    template?: string;
+    /** The login name of the user, for {username}. */
+    username?: string;
+    /** The task of the coordinator worktree. The worker uses its key and ID. */
+    task?: Pick<TaskLink, 'taskId' | 'key'>;
+}
+
+/**
+ * Returns the branch of a new worker. With a branch template in Settings › Worktrees, the branch uses the template.
+ * The task key and the task ID come from the task of the coordinator. Without that task, they are the short ID of the
+ * worker. The title and the short description come from the title of the worker. Without a template, the branch is
+ * "worker/<title>-<id>", for example "worker/add-the-login-page-k3x9".
+ */
+export function workerBranch(title: string, id: string, options: WorkerBranchTemplate = {}): string {
     const suffix = id
         .replace(/[^a-z0-9]/gi, '')
         .slice(-4)
         .toLowerCase();
+    if (options.template?.trim()) {
+        const task = { id: options.task?.taskId ?? suffix, ...(options.task?.key ? { key: options.task.key } : {}), title: title || 'task' };
+        const branch = renderBranchTemplate(options.template, branchValues(task, options.username ?? ''));
+        if (branch) return branch;
+    }
+    const name = branchFromName(title)
+        .replace(/\//g, '-')
+        .slice(0, 40)
+        .replace(/[-.]+$/, '');
     return `worker/${name || 'task'}-${suffix}`;
 }
 

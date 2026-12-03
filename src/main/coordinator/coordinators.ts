@@ -23,10 +23,11 @@ import {
     workerTitle,
     type WorkerNotice
 } from '@shared/coordinator';
-import { MAX_PLAN_STEPS, newPlanId, type Plan, type PlanStep, type StepPullRequest } from '@shared/plans';
+import { freeBranchName, MAX_PLAN_STEPS, newPlanId, type Plan, type PlanStep, type StepPullRequest } from '@shared/plans';
 import type { Project } from '@shared/projects';
 import { agentForRepo, repoDisplayName, type AgentDefinition, type AppSettings } from '@shared/settings';
 import { activeCount, type QueueState } from '@shared/task-queue';
+import type { TaskLink } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
 import { agentBudgetBlock, budgetWaitText, type ProviderUsage } from '@shared/usage';
 import { ToolError, type McpWorkers, type ReportInput, type ToolCaller, type WorkerInput } from '../mcp/tools';
@@ -85,6 +86,10 @@ export interface CoordinatorSources {
     pullRequest(worktree: string): Promise<StepPullRequest | undefined>;
     /** Tells the page about a saved plan, so it can patch its cache. */
     onPlanChanged(plan: Plan): void;
+    /** The task link of a worktree, for the branch template. Undefined when the worktree has no task. */
+    taskLink?(worktree: string): Promise<TaskLink | undefined>;
+    /** The login name of the user, for the branch template. */
+    username?(): string;
     now?(): number;
 }
 
@@ -178,7 +183,18 @@ export class Coordinators implements McpWorkers {
 
         const id = newPlanId();
         const title = input.title?.trim() || workerTitle(task);
-        const branch = input.branch?.trim() || workerBranch(title, id);
+        // The branch follows the branch template in Settings › Worktrees. Two workers of the same coordinator get two branches.
+        const taken = (existing?.steps ?? []).flatMap(step => (step.branch ? [step.branch] : []));
+        const branch =
+            input.branch?.trim() ||
+            freeBranchName(
+                workerBranch(title, id, {
+                    template: settings.worktrees.branchTemplate,
+                    username: this.sources.username?.() ?? '',
+                    task: await this.sources.taskLink?.(caller.worktree).catch(() => undefined)
+                }),
+                taken
+            );
         const repoName = repoDisplayName(settings, repoPath);
         return {
             id,

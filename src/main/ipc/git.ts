@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import { IpcChannels } from '@shared/api';
+import { findPullRequestTemplate } from '../git/git-changes-service';
 import type { Services } from '../services';
 import { fetchMaxAge, logLimit, optionalString, stringsOf } from './args';
 
@@ -7,6 +8,7 @@ import { fetchMaxAge, logLimit, optionalString, stringsOf } from './args';
 export function registerGitIpc({ gitChanges, projectWorktrees, worktrees }: Pick<Services, 'gitChanges' | 'projectWorktrees' | 'worktrees'>): void {
     const known = (worktree: unknown) => projectWorktrees.check(worktree);
     ipcMain.handle(IpcChannels.gitChanges, async (_event, worktree: string) => gitChanges.status(await known(worktree)));
+    ipcMain.handle(IpcChannels.gitPullRequestTemplate, async (_event, worktree: string) => (await findPullRequestTemplate(await known(worktree))) ?? null);
     ipcMain.handle(IpcChannels.gitStage, async (_event, worktree: string, paths: unknown) => gitChanges.stage(await known(worktree), stringsOf(paths)));
     ipcMain.handle(IpcChannels.gitUnstage, async (_event, worktree: string, paths: unknown) => gitChanges.unstage(await known(worktree), stringsOf(paths)));
     ipcMain.handle(IpcChannels.gitContents, async (_event, worktree: string, path: string, side: string, oldPath?: string) =>

@@ -67,6 +67,15 @@ describe('draft prompts', () => {
         expect(prompt).toContain('pull request template (.github/pull_request_template.md)');
         expect(prompt).toContain('## Summary');
     });
+
+    it('gives the task link and its place in the template', () => {
+        const input = { branch: 'feature', base: 'origin/main', commits: [], stat: '', diff: '+two', settings };
+        const task = { key: 'ENG-1', title: 'Fix login', url: 'https://t/1' };
+        const withPlace = pullRequestDraftPrompt({ ...input, task, template: { path: 'pull_request_template.md', text: '## The Issue\n\n## The Solution' } });
+        expect(withPlace).toContain('[ENG-1: Fix login](https://t/1)');
+        expect(withPlace).toContain('The template has a place for the task');
+        expect(pullRequestDraftPrompt({ ...input, task })).toContain('Put the task link in the description.');
+    });
 });
 
 describe('cleanDraft', () => {

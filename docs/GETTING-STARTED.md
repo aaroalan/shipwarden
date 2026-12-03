@@ -161,6 +161,9 @@ The agents continue to run when you quit ShipWarden with ⌘Q. To stop them, see
 2. Open the **Pull request** tab of the right panel.
 3. Click **Create pull request**.
 
+When the repository has a pull request template, the description starts with the template. When the worktree has a
+task, its link goes into the place of the template for the task, for example a "Ticket:" label or an "Issue" section.
+
 Read the comments, the reviews and the checks of the pull request in the right panel or in the Review view (⌥⌘4).
 
 You can send these items to the agent:

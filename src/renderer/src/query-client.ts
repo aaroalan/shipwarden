@@ -39,6 +39,8 @@ export const keyRoots = {
     repoPullRequests: ['github', 'repoPullRequests'],
     /** The GitHub repository of a local repository. */
     repoOf: ['github', 'repoOf'],
+    /** The pull request template of the repository of a worktree. */
+    pullRequestTemplate: ['git', 'pullRequestTemplate'],
     /** One pull request with its details, threads and timeline. */
     pullRequest: ['github', 'pullRequest'],
     /** The files and the file versions of a pull request. */

@@ -95,6 +95,7 @@ function fakePullRequests(overrides: Partial<McpPullRequests> = {}): McpPullRequ
     return {
         status: vi.fn(async () => status()),
         create: vi.fn(async () => 8),
+        template: vi.fn(async () => undefined),
         change: vi.fn(async () => undefined),
         reply: vi.fn(async () => undefined),
         checks: vi.fn(async () => [check(1, 'success'), check(2, 'failure'), check(3, null), check(4, 'failure', false)]),
@@ -418,6 +419,15 @@ describe('pull request tools', () => {
         expect(pullRequests.create).toHaveBeenCalledWith('/repo-a', { title: 'Add login', body: 'Body', draft: false, base: 'dev' });
         expect(pullRequests.changed).toHaveBeenCalledWith({ kind: 'created', worktree: '/repo-a', status: status(created) });
         expect(result?.structuredContent).toEqual({ number: 8, url: 'https://github.com/o/r/pull/8', isDraft: false, base: 'main' });
+    });
+
+    it('create_pull_request without a body uses the template with the task link', async () => {
+        const pullRequests = fakePullRequests({ template: vi.fn(async () => ({ path: 'pull_request_template.md', text: '## The Issue\n\n## The Solution' })) });
+        vi.mocked(pullRequests.status).mockResolvedValueOnce(status(null));
+        const service = fakeService({ pullRequests });
+        await new McpTools(service).call('create_pull_request', { title: 'Add login' }, context());
+        const body = vi.mocked(pullRequests.create).mock.calls[0][1].body;
+        expect(body).toMatch(/^## The Issue\n\nTask: .+\n\n## The Solution$/);
     });
 
     it('create_pull_request refuses a branch with an open pull request or without a push, without approval', async () => {

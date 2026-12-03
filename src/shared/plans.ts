@@ -3,6 +3,7 @@ import type { AgentProgram } from './agent-programs';
 import { shellQuote, type AgentState } from './agents';
 import { fence } from './ask-agent';
 import { MAX_GROUP_PULL_REQUESTS } from './pr-groups';
+import { fillPullRequestTemplate, taskLinkText } from './pr-template';
 import type { Project } from './projects';
 import type { TaskLink } from './tasks';
 
@@ -1121,15 +1122,12 @@ export function pullRequestTitle(step: PlanStep): string {
 
 /**
  * Returns the body of the pull request of a step: the description, the task, and the merge order of the plan. A
- * pull request of another repository shows as its web address, so GitHub links it.
+ * pull request of another repository shows as its web address, so GitHub links it. With the pull request template of
+ * the repository, the body keeps the structure of the template, and the task link goes into its place for the task
+ * (`fillPullRequestTemplate`).
  */
-export function pullRequestBody(plan: Plan, index: number, repoName: (repo: string) => string): string {
+export function pullRequestBody(plan: Plan, index: number, repoName: (repo: string) => string, template?: string): string {
     const step = plan.steps[index];
-    const parts = [step.description.trim()];
-    if (step.task.kind === 'existing') {
-        const link = step.task.link;
-        parts.push(`Task: ${link.url ? `[${taskLabel(link)}](${link.url})` : taskLabel(link)}`);
-    }
     const order = plan.steps
         .map((item, at) => {
             if (item.skip || item.status === 'skipped' || !item.pullRequest) return undefined;
@@ -1138,10 +1136,15 @@ export function pullRequestBody(plan: Plan, index: number, repoName: (repo: stri
             return `${at + 1}. ${item.title} (${repo}): ${ref}`;
         })
         .filter(Boolean);
-    parts.push(`---\n\nPart of the plan "${plan.title}". Merge in this order:\n\n${order.join('\n')}`);
+    const footer = [`Part of the plan "${plan.title}". Merge in this order:\n\n${order.join('\n')}`];
     if (step.baseBranch && !step.pr && pullRequestBaseOf(plan.steps, index, !plan.noStack) !== step.baseBranch) {
-        parts.push(`This branch starts from "${step.baseBranch}", an experiment step with no pull request. This pull request contains its commits too.`);
+        footer.push(`This branch starts from "${step.baseBranch}", an experiment step with no pull request. This pull request contains its commits too.`);
     }
+    const task = step.task.kind === 'existing' ? step.task.link : undefined;
+    if (template?.trim()) return fillPullRequestTemplate(template, { summary: step.description, ...(task ? { task } : {}), footer: footer.join('\n\n') });
+    const parts = [step.description.trim()];
+    if (task) parts.push(`Task: ${taskLinkText(task)}`);
+    parts.push(`---\n\n${footer[0]}`, ...footer.slice(1));
     return parts.filter(Boolean).join('\n\n');
 }
 

@@ -492,9 +492,11 @@ export class PlanRunner {
             }
             return found;
         }
+        // The body keeps the structure of the pull request template. Without a template, the body has the plain form.
+        const template = await api.git.pullRequestTemplate(worktreePath).catch(() => null);
         const number = await api.github.createPullRequest(worktreePath, {
             title: pullRequestTitle(step),
-            body: pullRequestBody(latest, index, repoLabel),
+            body: pullRequestBody(latest, index, repoLabel, template?.text),
             ...(base ? { base } : {}),
             draft: latest.draftPullRequests
         });
