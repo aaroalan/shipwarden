@@ -16,6 +16,7 @@ import {
     type AutomationRun,
     type AutomationRunState
 } from '@shared/automations';
+import { FACTORIES_FILE, checkFactories, factoryFileText, parseFactoryFile, scopedAutomations, type Factory } from '@shared/factories';
 import { JsonStore } from '../tasks/json-store';
 
 /** The fields of a run that `updateRun` can change. */
@@ -60,7 +61,36 @@ export class AutomationStore {
             }
         }
         automations.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-        return { folder: this.folder, automations, problems };
+        const { factories, error: factoryError } = await this.readFactories();
+        return { folder: this.folder, automations, problems, factories, ...(factoryError ? { factoryError } : {}) };
+    }
+
+    /** The automations with the repositories that they really act on, for the engines. Never save these copies. */
+    async runnable(): Promise<Automation[]> {
+        const list = await this.list();
+        return scopedAutomations(list.automations, list.factories);
+    }
+
+    private async readFactories(): Promise<{ factories: Factory[]; error?: string }> {
+        try {
+            return parseFactoryFile(await fs.readFile(this.factoriesFile, 'utf8'));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { factories: [] };
+            return { factories: [], error: errorText(error) };
+        }
+    }
+
+    /** Writes the full list of factories. It throws an `AutomationError` when a repository is in two factories. */
+    async saveFactories(value: unknown): Promise<Factory[]> {
+        const factories = checkFactories(value);
+        await fs.mkdir(this.folder, { recursive: true });
+        await writeAtomic(this.factoriesFile, factoryFileText(factories));
+        return factories;
+    }
+
+    /** The factory file. It starts with a dot, so `list` does not read it as an automation. */
+    get factoriesFile(): string {
+        return path.join(this.folder, FACTORIES_FILE);
     }
 
     /**

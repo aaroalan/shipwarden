@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, LoaderCircle, Zap } from 'lucide-react';
+import { scopedAutomations } from '@shared/factories';
 import { buttonLabel, conditionsAgree, eventVariables, manualAutomationsFor, taskRepo, type Automation, type AutomationEvent } from '@shared/automations';
 import { manualPullRequestEvent, manualTaskEvent, manualWorktreeEvent } from '@shared/automation-events';
 import type { PullRequest } from '@shared/github';
@@ -40,7 +41,10 @@ const STARTED_MS = 2500;
 export function AutomationButtons({ target, variant = 'buttons', size = 'md', onError }: Props) {
     const { list } = useAutomationList();
     const place = placeOf(target);
-    const candidates = manualAutomationsFor(list.automations, target.entity, { repoPath: place?.repo, branch: place?.worktree.branch });
+    const candidates = manualAutomationsFor(scopedAutomations(list.automations, list.factories), target.entity, {
+        repoPath: place?.repo,
+        branch: place?.worktree.branch
+    });
     // The worktree buttons give the pull request of the branch. The summaries of a repository load one time each minute already.
     const wantsSummary = target.entity === 'worktree' && candidates.length > 0;
     const summaries = useQuery({ ...branchSummariesQuery(place?.repo ?? ''), enabled: wantsSummary && !!place });

@@ -76,6 +76,24 @@ describe('AutomationStore', () => {
         await expect(store.remove('../x')).resolves.toBeUndefined();
     });
 
+    it('keeps the factories in a hidden file and gives the engines the scoped automations', async () => {
+        await store.save({ ...automation, binding: { factories: ['team'] } });
+        await store.saveFactories([{ id: 'team', name: 'Team', repos: ['/r/api'] }]);
+        const list = await store.list();
+        expect(list.factories).toEqual([{ id: 'team', name: 'Team', repos: ['/r/api'] }]);
+        expect(list.problems).toEqual([]);
+        expect(list.automations[0].binding).toEqual({ factories: ['team'] });
+        expect((await store.runnable())[0].binding.repos).toEqual(['/r/api']);
+        await expect(
+            store.saveFactories([
+                { id: 'x', name: 'X', repos: ['/r/api'] },
+                { id: 'y', name: 'Y', repos: ['/r/api'] }
+            ])
+        ).rejects.toThrow('in the factory "X" already');
+        await writeFile(store.factoriesFile, '{', 'utf8');
+        expect((await store.list()).factoryError).toContain('not valid JSON');
+    });
+
     it('exports without the binding', async () => {
         await store.save(automation);
         const text = await store.exportText('fix-ci');

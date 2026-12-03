@@ -142,7 +142,8 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 | Plans | `plan_list`, `plan_get`, `plan_create`, `plan_update`, `plan_remove`, `plan_approve`, `plan_run`, `plan_pause`, `plan_resume` |
 | Steps of a plan | `plan_step_add`, `plan_step_update`, `plan_step_remove`, `plan_step_move`, `plan_step_continue`, `plan_step_done`, `plan_step_skip` |
 | PR groups | `group_review_get`, `group_review_send`, `group_review_clear` |
-| Automations | `automation_list`, `automation_get`, `automation_create`, `automation_save`, `automation_status`, `automation_remove`, `automation_run` |
+| Automations | `automation_list`, `automation_get`, `automation_create`, `automation_save`, `automation_status`, `automation_station`, `automation_remove`, `automation_run` |
+| Factories and blueprints | `factory_list`, `factory_get`, `factory_create`, `factory_update`, `factory_remove`, `factory_map`, `blueprint_list`, `blueprint_get`, `blueprint_apply`, `blueprint_export` |
 | Pull requests | `pr_list`, `pr_get`, `pr_checks`, `pr_stack`, `pr_review`, `pr_merge`, `pr_update`, `pr_reply` |
 | Tasks | `task_connections`, `task_list`, `task_get`, `task_create`, `task_update`, `task_status`, `task_comment` |
 
@@ -162,6 +163,8 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 - `automation_get` returns the JSON of an automation. Change it, and give it to `automation_save`.
 - `automation_create` makes an automation from a description in natural language. See
   [Create from a description](automations.md#create-from-a-description).
+- `factory_map` shows the stations of each factory and the gaps. `blueprint_apply` with `factory` fills a factory
+  with the automations of a blueprint. See [Factories and blueprints](automations.md#factories-and-blueprints).
 - An agent cannot stop its own session with `agent_stop`.
 - The window of ShipWarden must be open for the tools that act on agent tabs, worktrees, plans, and the automation
   engine.

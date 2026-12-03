@@ -1,5 +1,6 @@
 import { basename } from 'path';
 import type { Automation, AutomationList } from '@shared/automations';
+import type { Factory } from '@shared/factories';
 import type { CliPageRequest, CliPageResult, CliResult } from '@shared/cli';
 import type {
     BranchStatus,
@@ -89,6 +90,8 @@ export interface OpsService {
         save(value: unknown, previousId?: string): Promise<Automation>;
         remove(id: string): Promise<void>;
         exportText(id: string): Promise<string>;
+        /** Writes the full list of factories. Throws an `AutomationError` when a repository is in two factories. */
+        saveFactories(value: unknown): Promise<Factory[]>;
     };
     /** The sources of the agent that writes an automation from a description. */
     automationDrafter: DraftSources;

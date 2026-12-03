@@ -51,6 +51,11 @@ The CLI has the same actions as the ShipWarden window. Run `shipwarden help` for
 | `shipwarden group review get <group>` / `group review send <group> [--comments <id>]` / `group review clear <group>` | Reads the saved review of a PR group or of the group of a plan, sends its comments to the agents, or clears it |
 | `shipwarden automation create "<description>"` | Creates an automation from a description in your words. It starts in dry-run |
 | `shipwarden automation list` / `get <id>` / `save --automation @file.json` / `status <id> <on\|off>` / `run <id>` | Manages the automations |
+| `shipwarden factory list` / `map [factory]` | Shows the factories, their repositories, and the stations of each line (intake to cleanup) without an automation |
+| `shipwarden blueprint apply <id> --factory "<name>" --repo <repo>` | Creates a factory (or fills one) with a set of automations that work together |
+| `shipwarden factory update <factory> --add-repo <repo>` / `--add-automation <id>` / `--remove-automation <id>` | Changes the repositories or the automations of a factory |
+| `shipwarden automation station <automation> <station>` | Moves an automation to a station of the factory map (`none`: no station, `auto`: the station of the trigger) |
+| `shipwarden blueprint export --factory "<name>"` | Shares a factory as one file |
 | `shipwarden pr list` / `pr get [n]` / `pr checks [n]` / `pr stack [n]` | Reads the pull requests of a repository, and the stack of a pull request |
 | `shipwarden pr review [n] --event approve` / `pr merge [n] [--method squash]` / `pr update [n]` | Reviews, merges, or changes a pull request |
 | `shipwarden task get` / `task status <status>` / `task comment <body>` / `task update` | Reads or changes the task of the worktree, or any task with `--task <id>` |

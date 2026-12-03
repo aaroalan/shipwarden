@@ -158,7 +158,7 @@ export class HelperAutomations {
      * all repositories.
      */
     private async reposToPoll(store: AutomationStore, queue: HeadlessQueue): Promise<string[]> {
-        const ci = (await store.list()).automations.filter(automation => automation.status !== 'off' && automation.trigger.type === 'ci.failed');
+        const ci = (await store.runnable()).filter(automation => automation.status !== 'off' && automation.trigger.type === 'ci.failed');
         let repos: string[] = [];
         if (ci.length > 0) {
             const places = await this.options.places();

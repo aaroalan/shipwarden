@@ -1,5 +1,6 @@
 import { basename } from 'path';
-import { ACTION_TYPES, TRIGGER_TYPES, type Automation, type AutomationStatus } from '@shared/automations';
+import { ACTION_TYPES, TRIGGER_TYPES, type Automation, type AutomationStatus, type StationChoice } from '@shared/automations';
+import { STATIONS, stationOf, withStation } from '@shared/blueprints';
 import { DraftFailedError, draftAutomation } from '../automations/automation-drafter';
 import { CliError } from '../cli/cli-server';
 import { findRepo, type OpCall, type OpHandler } from './ops-runner';
@@ -118,6 +119,17 @@ export const AUTOMATION_OPS: Record<string, OpHandler> = {
         await call.approve(`Set the status of the automation "${automation.name}" to "${status}"`);
         const saved = await save(call, { ...automation, status });
         return { message: `Set the status of "${saved.name}" to "${saved.status}".`, automation: saved };
+    },
+
+    async 'automation.station'(call) {
+        const automation = await automationOf(call);
+        const choice = call.text('station') as StationChoice | 'auto';
+        const moved = withStation(automation, choice);
+        const label = (value: Automation) => STATIONS.find(item => item.id === stationOf(value))?.label ?? 'no station';
+        if (!moved) return { message: `"${automation.name}" is on ${label(automation)} already.`, automation };
+        await call.approve(`Move the automation "${automation.name}" from ${label(automation)} to ${label(moved)} on the factory map`);
+        const saved = await save(call, moved);
+        return { message: `"${saved.name}" is on ${label(saved)} now.`, automation: saved };
     },
 
     async 'automation.remove'(call) {

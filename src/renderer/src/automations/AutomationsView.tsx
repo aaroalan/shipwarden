@@ -52,6 +52,8 @@ import {
     type AutomationTemplate,
     type RunStatus
 } from '@shared/automations';
+import { isBlueprintText, parseBlueprint, type Blueprint } from '@shared/blueprints';
+import { scopedAutomations, type Factory } from '@shared/factories';
 import { pluralize } from '@shared/format';
 import type { AppSettings } from '@shared/settings';
 import { confirmDialog } from '../components/ConfirmDialog';
@@ -63,6 +65,8 @@ import { radioGroupKeys } from '../components/keyboard';
 import { useUsage } from '../usage-query';
 import { errorText } from '../util';
 import { AutomationDescribe } from './AutomationDescribe';
+import { BlueprintApply, BlueprintExport, BlueprintGallery } from './BlueprintCards';
+import { FactoriesSection } from './Factories';
 import { AutomationEditor, STATUS_OPTIONS } from './AutomationEditor';
 import { LimitField } from './LimitField';
 import { patchRunState, removeAutomation, saveAutomation, useAutomationList, useAutomationRuns } from './automation-queries';
@@ -105,6 +109,9 @@ interface Editing {
     /** The automation of "Describe it…": the agent that wrote it, and the problems of its binding. */
     drafted?: { agent: string; problems: string[] };
 }
+
+/** The blueprint card under the header: the gallery, the apply step of one blueprint, or the export. */
+type BlueprintPanel = { kind: 'gallery' } | { kind: 'apply'; blueprint: Blueprint; imported: boolean } | { kind: 'export'; factory?: Factory };
 
 /** Returns the template with an ID. Other IDs, for example "blank", give the empty automation. */
 function templateOf(id: string): AutomationTemplate {
@@ -158,6 +165,9 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
     const [describing, setDescribing] = useState(false);
     /** The text of "Describe it…". It stays when the user goes back from the editor, so a change is quick. */
     const [description, setDescription] = useState('');
+    const [panel, setPanel] = useState<BlueprintPanel>();
+    /** True after the user closed the gallery that shows while there are no automations. */
+    const [galleryClosed, setGalleryClosed] = useState(false);
     const automationSettings = settings.automations;
     const ids = list.automations.map(item => item.id);
 
@@ -209,6 +219,8 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         );
         if (!choice) return;
         if (choice === 'describe') {
+            setPanel(undefined);
+            setGalleryClosed(true);
             setDescribing(true);
             return;
         }
@@ -227,6 +239,11 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         await act(async () => {
             const text = choice === 'file' ? await api.importFromFile() : await api.readClipboard();
             if (text === undefined) return;
+            if (isBlueprintText(text)) {
+                setDescribing(false);
+                setPanel({ kind: 'apply', blueprint: parseBlueprint(text), imported: true });
+                return;
+            }
             setEditing({ automation: importedAutomation(parseAutomationImport(text), ids), imported: true });
         });
     };
@@ -279,7 +296,14 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
         act(async () => {
             const problems = bindingProblems(automation, repos);
             if (problems.length > 0) throw new Error(`"${automation.name}": ${problems.join(' ')} Edit the automation first.`);
-            const picked = await pickManualRun(automation, repos, repoLabel, anchor);
+            // The picker offers only the repositories that the automation acts on, also through its factories.
+            const [scoped] = scopedAutomations([automation], list.factories);
+            const picked = await pickManualRun(
+                scoped,
+                repos.filter(repo => !scoped.binding.skipRepos?.includes(repo)),
+                repoLabel,
+                anchor
+            );
             if (!picked) return;
             const dryRun = automation.status === 'dry-run';
             const ok = await confirmDialog({
@@ -307,6 +331,14 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
     };
 
     const openEditor = (automation: Automation) => setEditing({ automation: structuredClone(automation), previousId: automation.id });
+
+    const closePanel = () => {
+        setPanel(undefined);
+        setGalleryClosed(true);
+    };
+    /** The open blueprint card. While there are no automations, the gallery shows until the user closes it. */
+    const shownPanel: BlueprintPanel | undefined =
+        panel ?? (loaded && list.automations.length === 0 && !galleryClosed && !describing ? { kind: 'gallery' } : undefined);
 
     const pending = state.runs.filter(run => run.status === 'pending');
     const history = state.runs.filter(run => run.status !== 'pending').slice(0, HISTORY_SIZE);
@@ -508,7 +540,83 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                         </section>
                     )}
 
+                    <FactoriesSection
+                        list={list}
+                        repos={repos}
+                        repoLabel={repoLabel}
+                        onOpen={openEditor}
+                        onNewFromTemplate={(templateId, factoryId) => {
+                            const automation = automationFromTemplate(templateOf(templateId), ids);
+                            setEditing({ automation: factoryId ? { ...automation, binding: { ...automation.binding, factories: [factoryId] } } : automation });
+                        }}
+                        onBlueprints={() => {
+                            setDescribing(false);
+                            setPanel({ kind: 'gallery' });
+                        }}
+                        onExport={factory => setPanel({ kind: 'export', factory })}
+                        onNotice={message => {
+                            setError(undefined);
+                            setNotice(message);
+                        }}
+                        onError={setError}
+                    >
+                        {shownPanel?.kind === 'gallery' && (
+                            <BlueprintGallery
+                                onClose={closePanel}
+                                onUse={blueprint => {
+                                    setDescribing(false);
+                                    setPanel({ kind: 'apply', blueprint, imported: false });
+                                }}
+                            />
+                        )}
+                        {shownPanel?.kind === 'apply' && (
+                            <BlueprintApply
+                                key={shownPanel.blueprint.id}
+                                blueprint={shownPanel.blueprint}
+                                imported={shownPanel.imported}
+                                automations={list.automations}
+                                factories={list.factories}
+                                repos={repos}
+                                repoLabel={repoLabel}
+                                onBack={shownPanel.imported ? undefined : () => setPanel({ kind: 'gallery' })}
+                                onClose={closePanel}
+                                onApplied={({ factory, created, shared, skipped, needsSetup }) => {
+                                    closePanel();
+                                    setError(undefined);
+                                    setNotice(
+                                        [
+                                            factory
+                                                ? `"${factory.name}" has the automations of "${shownPanel.blueprint.name}".`
+                                                : `Applied "${shownPanel.blueprint.name}".`,
+                                            created.length > 0
+                                                ? `${pluralize(created.length, 'new automation')} ${created.length === 1 ? 'is a dry run' : 'are dry runs'}: they record what they would do, and do nothing. Turn each one on when its runs are correct.`
+                                                : '',
+                                            shared.length > 0 ? `The factory shares these automations that you had already: ${shared.join(', ')}.` : '',
+                                            needsSetup.length > 0 ? `Edit these first, because they need more values: ${needsSetup.join(', ')}.` : '',
+                                            skipped.length > 0 ? `You have these already: ${skipped.join(', ')}.` : ''
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' ')
+                                    );
+                                }}
+                            />
+                        )}
+                        {shownPanel?.kind === 'export' && (
+                            <BlueprintExport
+                                key={shownPanel.factory?.id ?? 'all'}
+                                automations={list.automations}
+                                factory={shownPanel.factory}
+                                onClose={closePanel}
+                                onDone={message => {
+                                    closePanel();
+                                    setNotice(message);
+                                }}
+                            />
+                        )}
+                    </FactoriesSection>
+
                     <section className="automations-section">
+                        <h2 className="automations-section-title">All automations</h2>
                         {list.automations.length > 0 && (
                             <div className="automations-toolbar">
                                 <ButtonGroup size="lg" role="radiogroup" label="Show automations" onKeyDown={radioGroupKeys}>
@@ -524,7 +632,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                         )}
                         {list.automations.length === 0 ? (
                             <EmptyState icon={Zap} title="No automations yet" size="compact">
-                                Select "New automation" to start from a template, or to describe it in your words.
+                                Start a factory from a blueprint, add an automation to a station, or select "New automation".
                             </EmptyState>
                         ) : shown.length === 0 ? (
                             <p className="automations-none">No automations match the filter.</p>
@@ -537,7 +645,7 @@ export function AutomationsView({ settings, onSaveSettings, repos, repoLabel, on
                                     const tokens = tokensOf(automation.id);
                                     const meta = [
                                         describeTrigger(automation.trigger),
-                                        scopeText(automation, repoLabel),
+                                        scopeText(automation, repoLabel, list.factories),
                                         automation.limits.approval === 'ask' ? 'asks first' : '',
                                         tokens > 0 ? `${formatTokens(tokens)} tokens today` : ''
                                     ].filter(Boolean);
@@ -686,8 +794,13 @@ function triggerIcon(automation: Automation): IconType {
     return icons[trigger.type];
 }
 
-/** The places of an automation: the collections, or the repositories. Three or more repositories show as a count. */
-function scopeText(automation: Automation, repoLabel: (repo: string) => string): string {
+/**
+ * The places of an automation: its factories, the collections, or the repositories. Three or more repositories show as
+ * a count.
+ */
+function scopeText(automation: Automation, repoLabel: (repo: string) => string, factories: readonly Factory[]): string {
+    const own = factories.filter(factory => automation.binding.factories?.includes(factory.id));
+    if (own.length > 0 && actsOnWorktrees(automation.trigger)) return own.map(factory => factory.name).join(', ');
     const collections = automation.binding.collections ?? [];
     if (collections.length > 0) return collections.map(item => item.name ?? item.id).join(', ');
     const repos = automation.binding.repos ?? [];

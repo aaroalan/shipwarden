@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Automation } from '@shared/automations';
+import { checkFactories, type Factory } from '@shared/factories';
 import type { CliPageRequest } from '@shared/cli';
 import type { PullRequest } from '@shared/github';
 import type { AgentPullRequestChange } from '@shared/mcp';
@@ -57,6 +58,7 @@ interface SetupOptions {
     deny?: boolean;
     sessions?: TerminalSession[];
     automations?: Automation[];
+    factories?: Factory[];
     plans?: Plan[];
     /** The answers of the automation agent, in order. */
     answers?: string[];
@@ -99,6 +101,7 @@ function setup(options: SetupOptions = {}) {
     const prCalls: string[] = [];
     const changes: AgentPullRequestChange[] = [];
     const saved: { value: unknown; previousId?: string }[] = [];
+    const savedFactories: Factory[][] = [];
     const prompts: string[] = [];
     const answers = [...(options.answers ?? [])];
     let time = 1000;
@@ -117,7 +120,17 @@ function setup(options: SetupOptions = {}) {
         plans: async () => options.plans ?? [plan()],
         groups: async () => options.groups ?? [group()],
         automations: {
-            list: async () => ({ folder: '/a', automations: options.automations ?? [], problems: [] }),
+            list: async () => ({
+                folder: '/a',
+                automations: options.automations ?? [],
+                problems: [],
+                factories: savedFactories.at(-1) ?? options.factories ?? []
+            }),
+            saveFactories: async value => {
+                const factories = checkFactories(value);
+                savedFactories.push(factories);
+                return factories;
+            },
             save: async (value, previousId) => {
                 saved.push({ value, previousId });
                 return value as Automation;
@@ -190,7 +203,7 @@ function setup(options: SetupOptions = {}) {
         runner.run(command, args, { source: 'cli', cwd, signal: new AbortController().signal });
     const runAsAgent = (command: string, args: Record<string, unknown> = {}, caller = '/w/app/login', sessionId?: string) =>
         runner.run(command, args, { source: 'agent', caller, ...(sessionId ? { sessionId } : {}), signal: new AbortController().signal } satisfies OpContext);
-    return { run, runAsAgent, approvals, pages, taskRequests, prCalls, changes, saved, prompts };
+    return { run, runAsAgent, approvals, pages, taskRequests, prCalls, changes, saved, savedFactories, prompts };
 }
 
 describe('the operation list', () => {
@@ -475,6 +488,15 @@ describe('the automation operations', () => {
         await expect(run('automation.status', { automation: 'fix-ci', status: 'maybe' })).rejects.toThrow('one of: on, off, dry-run');
     });
 
+    it('moves an automation to a station of the map', async () => {
+        const { run, saved, approvals } = setup({ automations: [automation({ actions: [{ type: 'notify', title: 'CI failed' }] })] });
+        expect((await run('automation.station', { automation: 'fix-ci', station: 'ci' })).message).toBe('"Fix CI" is on CI already.');
+        await run('automation.station', { automation: 'Fix CI', station: 'review' });
+        expect(approvals[0].summary).toBe('Move the automation "Fix CI" from CI to Review on the factory map');
+        expect(saved[0].value).toMatchObject({ id: 'fix-ci', station: 'review' });
+        await expect(run('automation.station', { automation: 'fix-ci', station: 'deploy' })).rejects.toThrow('one of: intake, build');
+    });
+
     it('saves an automation from JSON text', async () => {
         const { run, saved, approvals } = setup();
         await run('automation.save', { automation: JSON.stringify(automation({ id: 'new-one', name: 'New one' })) });
@@ -534,6 +556,118 @@ describe('automation.create', () => {
         const result = await run('automation.create', { description: 'Each Monday', status: 'on' }, '/tmp');
         expect(saved[0].value).toMatchObject({ status: 'off' });
         expect(result.problems).toEqual(['No project has the repository /r/gone.']);
+    });
+});
+
+describe('the factory and blueprint operations', () => {
+    const teamA: Factory = { id: 'factory-a', name: 'Factory A', repos: ['/r/app'] };
+
+    it('shows the map of each factory, and only lists the automations in no factory', async () => {
+        const automations = [
+            automation({ binding: { factories: ['factory-a'] } }),
+            automation({ id: 'merged', name: 'Merged', trigger: { type: 'pr.merged' } })
+        ];
+        const { run } = setup({ automations, factories: [teamA] });
+        const result = await run('factory.map');
+        expect(result.message).toContain(
+            'Factory A [app]\n  1. Intake (GAP): New tasks start agents. Template that fills it: "Start agents on matching tasks".'
+        );
+        expect(result.message).toContain('  4. CI (on): Fix CI [on]');
+        expect(result.message).toContain('In no factory: Merged [on]');
+        expect(result.message).not.toContain('Without a factory');
+        expect(result.looseAutomations).toEqual(['merged']);
+        await expect(run('factory.map', { factory: 'B' })).rejects.toThrow('The factories are: Factory A');
+        expect((await setup().run('factory.map')).message).toBe('No factories. Use blueprint.apply with "factory", or factory.create.');
+    });
+
+    it('creates a factory from a blueprint, and shares the automations that exist', async () => {
+        const { run, saved, savedFactories, approvals } = setup({ automations: [automation({ name: 'Fix failed CI' })] });
+        const result = await run('blueprint.apply', { blueprint: 'Ticket to pull request', factory: 'Team API', repo: ['api'], careful: true });
+        expect(approvals[0].summary).toContain('Apply the blueprint "Ticket to pull request" in the new factory "Team API" (api).');
+        expect(approvals[0].summary).toContain('Share: Fix failed CI.');
+        expect(savedFactories[0]).toEqual([expect.objectContaining({ id: 'team-api', name: 'Team API', repos: ['/r/api'] })]);
+        const values = saved.map(item => item.value as Automation);
+        expect(values).toHaveLength(7);
+        expect(values.every(item => item.binding.factories?.includes('team-api'))).toBe(true);
+        // The shared automation keeps its own limits and status. The new automations wait for approval.
+        expect(values.find(item => item.id === 'fix-ci')).toMatchObject({ status: 'on', limits: { approval: 'auto' } });
+        expect(values.find(item => item.trigger.type === 'pr.conflict')).toMatchObject({
+            status: 'dry-run',
+            limits: { approval: 'ask' },
+            binding: { factories: ['team-api'] }
+        });
+        expect(values.find(item => item.trigger.type === 'pr.conflict')?.binding.repos).toBeUndefined();
+        expect(result.problems).toEqual({ 'start-agents-on-matching-tasks': ['Select a task manager and a collection.'] });
+    });
+
+    it('refuses a repository that is in a different factory', async () => {
+        const { run, saved } = setup({ factories: [teamA] });
+        await expect(run('blueprint.apply', { blueprint: 'stay-informed', factory: 'Other', repo: ['app'] })).rejects.toThrow(
+            'The repository /r/app is in the factory "Factory A" already.'
+        );
+        await expect(run('factory.create', { name: 'Other', repo: ['app'] })).rejects.toThrow('is in the factory "Factory A" already');
+        expect(saved).toEqual([]);
+    });
+
+    it('needs one repository or more for each factory that you create or change', async () => {
+        const { run, savedFactories } = setup({ factories: [teamA, { id: 'empty', name: 'Empty', repos: [] }] });
+        await expect(run('factory.create', { name: 'New' })).rejects.toThrow('needs the value "repo"');
+        await expect(run('factory.update', { factory: 'Factory A', removeRepo: ['app'] })).rejects.toThrow(
+            'Select one repository or more for the factory "Factory A".'
+        );
+        await expect(run('blueprint.apply', { blueprint: 'stay-informed', factory: 'Brand new' })).rejects.toThrow('Select one repository or more');
+        await expect(run('blueprint.apply', { blueprint: 'stay-informed', factory: 'Empty' })).rejects.toThrow('for the factory "Empty"');
+        // A factory without repositories gets them back in the same call.
+        await run('blueprint.apply', { blueprint: 'stay-informed', factory: 'Empty', repo: ['api'] });
+        expect(savedFactories[0][1]).toEqual({ id: 'empty', name: 'Empty', repos: ['/r/api'] });
+    });
+
+    it('changes the repositories and the automations of a factory', async () => {
+        const automations = [automation({ binding: { factories: ['factory-a'] } }), automation({ id: 'notes', name: 'Notes', trigger: { type: 'pr.merged' } })];
+        const { run, saved, savedFactories } = setup({ automations, factories: [teamA] });
+        const result = await run('factory.update', { factory: 'factory-a', addRepo: ['api'], addAutomation: ['Notes'], removeAutomation: ['fix-ci'] });
+        expect(savedFactories[0][0].repos).toEqual(['/r/app', '/r/api']);
+        expect(saved.map(item => item.value)).toEqual([
+            expect.objectContaining({ id: 'notes', binding: { factories: ['factory-a'] } }),
+            expect.objectContaining({ id: 'fix-ci', status: 'off', binding: {} })
+        ]);
+        expect(result.message).toContain('These automations are in no factory now, so they are off: Fix CI.');
+    });
+
+    it('deletes a factory and turns off the automations that were only in it', async () => {
+        const automations = [
+            automation({ binding: { factories: ['factory-a', 'factory-b'] } }),
+            automation({ id: 'conflicts', name: 'Conflicts', trigger: { type: 'pr.conflict' }, binding: { factories: ['factory-a'] } })
+        ];
+        const factories = [teamA, { id: 'factory-b', name: 'Factory B', repos: ['/r/api'] }];
+        const { run, saved, savedFactories, approvals } = setup({ automations, factories });
+        await run('factory.remove', { factory: 'Factory A' });
+        expect(approvals[0]).toMatchObject({ once: true, summary: 'Delete the factory "Factory A". These automations turn off: Conflicts.' });
+        expect(savedFactories[0].map(item => item.id)).toEqual(['factory-b']);
+        expect(saved.map(item => item.value)).toEqual([
+            expect.objectContaining({ id: 'fix-ci', status: 'on', binding: { factories: ['factory-b'] } }),
+            expect.objectContaining({ id: 'conflicts', status: 'off', binding: {} })
+        ]);
+    });
+
+    it('exports a factory as a blueprint that a different user can apply', async () => {
+        const { run } = setup({ automations: [automation({ binding: { factories: ['factory-a'] } })], factories: [{ ...teamA, description: 'Our line.' }] });
+        const exported = await run('blueprint.export', { factory: 'Factory A' });
+        expect(exported.message).toContain('"name": "Factory A"');
+        expect(exported.message).toContain('"description": "Our line."');
+        expect(exported.message).not.toMatch(/binding|\/r\/app/);
+        const other = setup();
+        await other.run('blueprint.apply', { json: exported.message, factory: 'Imported', repo: ['api'] });
+        expect(other.saved[0].value).toMatchObject({ id: 'fix-ci', status: 'dry-run', binding: { factories: ['imported'] } });
+    });
+
+    it('gives the valid names in its errors', async () => {
+        const { run } = setup();
+        await expect(run('blueprint.apply', { blueprint: 'nope' })).rejects.toThrow('The built-in blueprints are: ticket-to-pull-request');
+        await expect(run('blueprint.apply', { blueprint: 'stay-informed', only: ['Nothing'] })).rejects.toThrow('Its automations are: Tell me when');
+        await expect(run('blueprint.apply', { json: '{"kind":"shipwarden.automation"}' })).rejects.toThrow('not a ShipWarden blueprint');
+        await expect(run('blueprint.export', { name: 'Empty' })).rejects.toThrow('No automation is "on" or "dry-run"');
+        await expect(run('factory.get', { factory: 'x' })).rejects.toThrow('none. Use factory.create');
     });
 });
 

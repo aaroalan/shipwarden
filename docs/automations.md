@@ -84,6 +84,141 @@ shipwarden automation create "Each weekday at 9:00, start an agent that reviews 
 - In the CLI, `--draft` shows the automation and its JSON, and does not save it.
 - The agent does not write secret values. An HTTP request uses `{{secret.NAME}}`. Set the value in the editor.
 
+## Factories and blueprints
+
+A factory is a line of automations for one or more repositories. The automations move the work from a new task to a
+merged pull request. Each repository can have its own line, for example:
+
+| Factory | Repositories | Automations |
+|---|---|---|
+| Factory A | api | Start agents on tasks, Fix failed CI, Address review comments, Clean up after merge |
+| Factory C | web, docs | Fix failed CI (1 try), Morning review |
+
+The rules:
+
+- A factory needs one repository or more when you create it or change it. A repository is in one factory at most. One
+  factory can have many repositories.
+- When a repository leaves ShipWarden (you remove it from its project, or you delete the project), ShipWarden removes
+  it from its factory. The factory stays, also without repositories. Then its pull request and agent automations act on
+  no repository, and its card shows **No repositories**. Add a repository with **More › Edit**.
+- You do not need a factory. Without factories, the automations act as before: on their own repositories, or on all.
+- An automation can be in many factories. Then the factories share it: a change of the automation changes it in all
+  its factories.
+- A pull request or agent automation in a factory acts only on the repositories of its factories. It does not use its
+  own repositories.
+- A pull request or agent automation in no factory skips the repositories that are in a factory. So the factory alone
+  decides what occurs in its repositories.
+- A task, schedule, or plan usage automation keeps its own repository. A factory only shows it on its map.
+
+The factories are in `~/.shipwarden/automations/.factories.json`. The file has repository folders, so it is local to
+your Mac. Each automation file has the IDs of its factories in `binding.factories`. An export of an automation does not
+contain them.
+
+### The map of a factory
+
+The **Factories** section of the Automations view has one card for each factory. The automations in no factory have
+no card. They show only in the **All automations** list. Each card shows the line as seven stations, in order:
+
+| Station | What occurs | Triggers on the station | Template that fills an empty station |
+|---|---|---|---|
+| Intake | New tasks start agents. | Task matches. A schedule or a task button that starts an agent or queues a task. | Start agents on matching tasks |
+| Build | ShipWarden helps the agents while they work. | Agent needs input, worktrees change the same files, plan usage reached | Warn about shared files |
+| Pull request | A finished agent opens a pull request. | Agent done | Open a pull request |
+| CI | Agents fix the failed checks. | CI failed | Fix failed CI |
+| Review | Agents answer the review comments. | Comment on a pull request | Address review comments |
+| Merge | Agents resolve the merge conflicts. | Merge conflicts | Resolve merge conflicts |
+| Cleanup | After the merge, the task closes and the worktree goes away. | Pull request merged | Clean up after merge |
+
+The trigger of an automation selects its station, as the table shows. An automation with a different trigger, for
+example a daily summary, is on no station. To select a different station, click the automation on the map and select
+**Move to station**. You can also set **Station on the map** in the editor, or the `station` field in the file: one
+of `intake`, `build`, `pullRequest`, `ci`, `review`, `merge`, `cleanup`, or `none` for no station. For example, put a
+"CI failed" automation that only sends a notification on no station. The station changes only the map. It does not
+change when or how the automation runs. An automation is on the same station in all its factories. An export keeps
+the station.
+
+An empty station does not stop the line. Each automation runs on its own event, so the later stations still run. The
+work of an empty station is work that you or the agent do. But some stations make the events of later stations: without
+a pull request, the CI, Review, Merge, and Cleanup stations have nothing to act on. When no automation opens the pull
+request, make sure that the agent or you open it.
+
+Each card shows the stations on one track, and how many stations have an automation, for example "3 of 7 stations
+set". A filled node is a station with an automation. A hollow node is an empty station. Under each station, a chip
+shows each automation, with a dot for its state: green for **On**, blue for **Dry run**, yellow for **Needs setup** (an
+automation needs a value, for example a task collection), and gray for **Off**. Click a chip, or right-click it, to
+open its menu:
+
+- **Edit…** opens the automation in the editor.
+- **Move to station** puts the automation on a different station, or on no station.
+- **Remove from "factory"** removes the automation from this factory only. The automation stays in **All
+  automations** and in its other factories. A pull request or agent automation that is then in no factory turns
+  "Off". ShipWarden asks before it does this.
+
+An empty station has a dashed **Add** box. **Add** shows the automations of other factories for this station, to share
+one, and the template of the station, to make a new automation in this factory.
+
+### Create and change a factory
+
+- **New factory** creates a factory with no automations: a name, a description, and one repository or more. The list
+  does not show the repositories of a different factory.
+- **More › Edit** changes these values. **More › Delete…** deletes the factory. Its automations stay. A pull request or
+  agent automation that was in no other factory turns "Off", because in no factory it would act on all repositories
+  without a factory.
+- The **Factories** field of the automation editor adds the automation to a factory or removes it.
+
+### Blueprints
+
+A blueprint is a set of automations that work together. Select **Blueprints** in the Factories section. While you have
+no automations, the blueprints show at once. ShipWarden has these blueprints:
+
+| Blueprint | Automations |
+|---|---|
+| Ticket to pull request | All seven stations: a task with the label "agent" starts an agent, and the agents work until the merge. |
+| Keep pull requests green | You start the agents. The agents fix failed CI, answer review comments, and resolve conflicts. |
+| Review desk | The agents do not change code. Each weekday morning, they review the open pull requests and summarize the changes into the Scratch Pad. |
+| Stay informed | Notifications when an agent waits, when CI fails, and when the plan usage is at 80%. No automation changes code. |
+
+Select **Use**, then:
+
+1. Select the factory: **New factory** (give it a name and one repository or more), a factory that exists, or **No
+   factory**. A factory without repositories asks for one.
+2. Clear the automations that you do not want. When you have an automation with the same name and trigger already,
+   the factory shares it and does not make a copy. With **No factory**, the apply skips it.
+3. Select **Ask before each run** to make each run of each new automation wait for your approval.
+4. Select **Create factory** or **Add**.
+
+The new automations start in "Dry run": they record what they would do, and do nothing. Read their runs in the history,
+then turn each one on. An automation that needs more values starts "Off", and its station shows **Needs setup**. For
+example, "Start agents on matching tasks" needs a task manager and a collection. Open it, and select them.
+
+### Share a factory
+
+Select **Export…** on the card of a factory. The card starts with the name, the description, and the automations of
+the factory. Then select **Copy** or **Save to a file…**. The text has the kind `shipwarden.blueprint` and the portable
+part of each automation. It has no paths, no IDs of your Mac, no secrets, no factories, and no status.
+
+To use the blueprint of a different user, select **Import** in the header of the view. The import reads an automation
+or a blueprint from a file or from the clipboard. A blueprint opens in the same card as a built-in blueprint, so you
+can select a factory for it.
+
+### In a terminal or an agent
+
+| CLI | MCP tool | Does |
+|---|---|---|
+| `shipwarden factory list` | `factory_list` | Lists the factories with their repositories and their automations. |
+| `shipwarden factory get <factory>` | `factory_get` | Shows a factory and the state of each station. |
+| `shipwarden factory create <name> --repo <repo>` | `factory_create` | Creates a factory with one repository or more. Also takes `--description` and `--automation`. |
+| `shipwarden factory update <factory>` | `factory_update` | Takes `--name`, `--description`, `--add-repo`, `--remove-repo`, `--add-automation`, and `--remove-automation`. |
+| `shipwarden automation station <automation> <station>` | `automation_station` | Moves an automation to a station: `intake`, `build`, `pullRequest`, `ci`, `review`, `merge`, `cleanup`, `none`, or `auto` for the station of the trigger. |
+| `shipwarden factory remove <factory>` | `factory_remove` | Deletes a factory. It asks for your approval each time. |
+| `shipwarden factory map [factory]` | `factory_map` | Shows the stations of each factory. For an empty station, it gives the template. One line lists the automations in no factory. |
+| `shipwarden blueprint list` | `blueprint_list` | Lists the built-in blueprints. |
+| `shipwarden blueprint get <blueprint>` | `blueprint_get` | Returns the JSON of a built-in blueprint. |
+| `shipwarden blueprint apply <blueprint>` | `blueprint_apply` | Creates the automations of a built-in blueprint, or of a blueprint in `--json`. `--factory` puts them in a factory, and creates the factory with `--repo` when it does not exist. Also takes `--careful`, `--only`, and `--status`. |
+| `shipwarden blueprint export [name]` | `blueprint_export` | Returns the JSON of a blueprint. `--factory` exports a factory. Else it takes `--automation`, or all automations that are on or in dry run. |
+
+The write commands ask for your approval, as the other write commands do.
+
 ## Triggers
 
 | Type | Occurs when | Fields |

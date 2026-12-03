@@ -82,6 +82,7 @@ import type { DictationUpdate } from './dictation';
 import type { DocumentConversion } from './documents';
 import type { HttpResponse } from './automation-templates';
 import type { AutomationDraftResult } from './automation-draft';
+import type { Factory } from './factories';
 import type { Plan, PlanExploreRequest, PlanExploreResult } from './plans';
 import type { GroupReviewAnswer, GroupReviewRequest, PrGroup } from './pr-groups';
 
@@ -615,6 +616,10 @@ export interface ShipWardenApi {
         importFromFile(): Promise<string | undefined>;
         /** Puts the export of the automation on the clipboard. */
         copyExport(id: string): Promise<void>;
+        /** Writes the full list of factories to `.factories.json`. Rejects when a repository is in two factories. */
+        saveFactories(factories: Factory[]): Promise<Factory[]>;
+        /** Asks for a file name and writes the JSON text of a blueprint to it. Returns false when the user cancelled. */
+        saveBlueprintFile(fileName: string, text: string): Promise<boolean>;
         /** Returns the text of the clipboard. */
         readClipboard(): Promise<string>;
         /** The run history, the fired event keys and the times of the last schedule runs. */
@@ -1140,6 +1145,8 @@ export const IpcChannels = {
     automationsExportToFile: 'automations:exportToFile',
     automationsImportFromFile: 'automations:importFromFile',
     automationsCopyExport: 'automations:copyExport',
+    automationsSaveBlueprintFile: 'automations:saveBlueprintFile',
+    automationsSaveFactories: 'automations:saveFactories',
     automationsReadClipboard: 'automations:readClipboard',
     automationsRuns: 'automations:runs',
     automationsCountTokens: 'automations:countTokens',

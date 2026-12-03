@@ -39,7 +39,9 @@ one command.
 | Plans | `plan list`, `plan get <plan>`, `plan create <title>`, `plan update <plan>`, `plan remove <plan>`, `plan approve <plan>`, `plan run <plan>`, `plan pause <plan>`, `plan resume <plan>` |
 | Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
 | PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--no-push]`, `group review clear <group>` |
-| Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation remove <automation>`, `automation run <automation>` |
+| Automations | `automation list`, `automation get <automation>`, `automation create <description>`, `automation save --automation <json>`, `automation status <automation> <on\|off\|dry-run>`, `automation station <automation> <station\|none\|auto>`, `automation remove <automation>`, `automation run <automation>` |
+| Factories | `factory list`, `factory get <factory>`, `factory create <name> --repo <repo>`, `factory update <factory>`, `factory remove <factory>`, `factory map [factory]` |
+| Blueprints | `blueprint list`, `blueprint get <blueprint>`, `blueprint apply [blueprint] [--json <json>] [--factory <factory>]`, `blueprint export [name] [--factory <factory>]` |
 | Pull requests | `pr list`, `pr get [number]`, `pr checks [number]`, `pr stack [number]`, `pr review [number] --event <approve\|request-changes\|comment>`, `pr merge [number]`, `pr update [number]`, `pr reply [number] --comment <id> --body <text>` |
 | Tasks | `task connections`, `task list`, `task get`, `task create <title>`, `task update`, `task status <status>`, `task comment <body>` |
 | Other | `skill [install [--dir <folder>]]` |
@@ -71,6 +73,18 @@ shipwarden group review send "Login plan" --comments c1 --comments c3
 
 # Turn an automation off.
 shipwarden automation status nightly-review off
+
+# Create the factory "Team API" for the api repository from a blueprint. Then show the stations and their gaps.
+shipwarden blueprint apply ticket-to-pull-request --factory "Team API" --repo api --careful
+shipwarden factory map "Team API"
+
+# Give the web repository its own line, and share an automation with it.
+shipwarden factory create "Team Web" --repo web
+shipwarden factory update "Team Web" --add-automation "Fix failed CI"
+
+# Share a factory as a blueprint. A teammate applies the file to a factory of their own.
+shipwarden blueprint export --factory "Team API" > team-api.blueprint.json
+shipwarden blueprint apply --json @team-api.blueprint.json --factory "Team API" --repo api
 ```
 
 Values:
