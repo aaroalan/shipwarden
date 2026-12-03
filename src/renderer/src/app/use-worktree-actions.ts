@@ -4,13 +4,14 @@ import type { NoteTarget } from '@shared/code-note';
 import type { PullRequest, RepoRef } from '@shared/github';
 import type { ProjectsState } from '@shared/projects';
 import { agentForRepo, type AppSettings, type AgentDefinition, type RepoScript } from '@shared/settings';
-import { applyStartStatus, taskPrompt, type StartStatusResult, type Task, type TaskLink } from '@shared/tasks';
+import { applyStartStatus, taskPrompt, type StartStatusResult, type Task, type TaskLink, type TaskStatus } from '@shared/tasks';
 import { isOpenShell, openShellCount, type TerminalSession } from '@shared/terminal';
 import { snoozeEnd, worktreeLabel, type CreatedWorktree, type HiddenWorktree, type Worktree } from '@shared/worktrees';
 import { confirmDialog, promptDialog } from '../components/ConfirmDialog';
 import { showContextMenu } from '../components/ContextMenu';
 import type { GraphWorktreeStart } from '../components/GitGraphView';
 import type { NewWorktreeRequest } from '../components/NewWorktreeDialog';
+import type { TaskStatusOptions } from '../components/task-status-choice';
 import { documents } from '../editor/documents';
 import { agentStateStore, withAgentStore } from '../terminal/agent-state-store';
 import { terminalPool } from '../terminal/terminal-pool';
@@ -34,9 +35,9 @@ import { outputActivity } from '../terminal/output-activity';
 import { keyRoots, queryClient } from '../query-client';
 import { cachedExternalEditor, openInEditorLabel, openInExternalEditor } from '../files/external-editor';
 import { taskManagerKeys } from '../components/task-managers-cache';
-import { listPatch, taskQueryKeys } from '../components/tasks/task-view-logic';
+import { listPatch, taskQueryKeys, type CachedDetail } from '../components/tasks/task-view-logic';
 import { patchCachedTask } from '../components/tasks/use-task-list';
-import { linkWorktreeToTask, saveTaskLink, taskLinkOf } from './task-links';
+import { linkWorktreeToTask, recordTaskStart, saveTaskLink, taskLinkOf } from './task-links';
 import { taskBranchName } from './task-branch';
 import { CreationInBackground, worktreeProgress } from './worktree-progress';
 import {
@@ -177,15 +178,19 @@ export function useWorktreeActions(options: Options) {
         }
     };
 
+    /** The task manager connections. The settings page and the Tasks view use the same cache entry. */
+    const taskConnections = () => queryClient.fetchQuery({ queryKey: taskManagerKeys.allConnections, queryFn: () => api.tasks.connections() });
+
     /**
      * Moves a task to the start status of its connection (Settings › Task managers), for example "in progress".
+     * `status` replaces the start status: a status name, or null to keep the status of the task.
      * The worktree and the agent do not wait for it. A failure shows as an error, and the task keeps its status.
      */
-    const moveTaskToStartStatus = async (task: Task, connectionId: string) => {
-        let wanted: string | undefined;
+    const moveTaskToStartStatus = async (task: Task, connectionId: string, status?: string | null) => {
+        if (status === null) return;
+        let wanted: string | undefined = status;
         try {
-            const connections = await queryClient.fetchQuery({ queryKey: taskManagerKeys.allConnections, queryFn: () => api.tasks.connections() });
-            wanted = connections.find(item => item.id === connectionId)?.startStatus;
+            wanted ??= (await taskConnections()).find(item => item.id === connectionId)?.startStatus;
             if (!wanted) return;
             await moveTaskToStatus(task, connectionId, wanted);
         } catch (err) {
@@ -194,16 +199,40 @@ export function useWorktreeActions(options: Options) {
     };
 
     /**
+     * The statuses of a task and the start status of its connection, for the "Task status" field of the New worktree
+     * dialog. The statuses come from the cached details of the task when the Tasks view loaded them. A task manager
+     * that cannot change the status gives no statuses.
+     */
+    const taskStatusOptions = async ({ task, connectionId }: TaskStart): Promise<TaskStatusOptions> => {
+        const [source, connections] = await Promise.all([
+            queryClient.fetchQuery({ queryKey: taskQueryKeys.source(connectionId), queryFn: () => api.tasks.source(connectionId) }),
+            taskConnections()
+        ]);
+        const startStatus = connections.find(item => item.id === connectionId)?.startStatus;
+        if (!source.capabilities.update || !source.capabilities.statuses) return { statuses: [], current: task.status, startStatus };
+        const cached = queryClient.getQueryData<CachedDetail>(taskQueryKeys.detail(connectionId, task.id))?.statuses;
+        const statuses = cached?.length ? cached : ((await api.tasks.request(connectionId, 'tasks/statuses', { id: task.id })) as TaskStatus[]);
+        return { statuses, current: task.status, startStatus };
+    };
+
+    /**
+     * Starts the work on a task in a new worktree: links the worktree to the task, and moves the task to its start
+     * status. `status` replaces the start status (see `moveTaskToStartStatus`). With `agentName`, the agent stats log
+     * gets the start. The worktree and the agent do not wait for the status.
+     */
+    const beginTaskWork = async (worktreePath: string, start: TaskStart, status?: string | null, agentName?: string) => {
+        const { task, connectionId, pluginId } = start;
+        if (agentName) recordTaskStart(worktreePath, task, agentName);
+        await saveTaskLink(queryClient, worktreePath, taskLinkOf(task, connectionId, pluginId));
+        void moveTaskToStartStatus(task, connectionId, status);
+    };
+
+    /**
      * Starts work on a task: opens the New worktree dialog for the task. The dialog suggests a branch from the branch
      * template. When the dialog creates the worktree, `createWorktree` links it to the task and sends the task to the agent.
      */
     const startTask = async (task: Task, connectionId: string, pluginId: string, repoPath: string) => {
         options.setNewWorktree({ repo: repoPath, task: { task, connectionId, pluginId } });
-    };
-
-    /** Writes the start of work on a task to the agent stats log. The Stats view measures the time to merge from it. */
-    const recordStart = (worktree: string, task: Task, agent: string) => {
-        void api.stats.started({ worktree, agent, task: task.key ? `${task.key} ${task.title}` : task.title }).catch(() => undefined);
     };
 
     /** Makes the branch name for a task from the branch template of the settings. See `taskBranchName`. */
@@ -243,7 +272,7 @@ export function useWorktreeActions(options: Options) {
         agentName: string
     ): Promise<CreatedWorktree> => {
         const worktree = await api.worktrees.create({ repoPath, branch });
-        recordStart(worktree.path, task, agentName);
+        recordTaskStart(worktree.path, task, agentName);
         await options.prepareWorktree(repoPath, worktree);
         await saveTaskLink(queryClient, worktree.path, taskLinkOf(task, connectionId, pluginId));
         await refreshWorktrees(repoPath);
@@ -419,11 +448,9 @@ export function useWorktreeActions(options: Options) {
             });
             if (request.name) await setWorktreeName(worktree.path, request.name);
             if (start) {
-                const { task, connectionId, pluginId } = start;
-                if (prompt || request.startAgent) recordStart(worktree.path, task, agentForRepo(appSettings, repoPath).name);
-                await saveTaskLink(queryClient, worktree.path, taskLinkOf(task, connectionId, pluginId));
-                void moveTaskToStartStatus(task, connectionId);
-                if (!prompt && request.startAgent) prompt = taskPrompt(task, request.branch);
+                const agentName = prompt || request.startAgent ? agentForRepo(appSettings, repoPath).name : undefined;
+                await beginTaskWork(worktree.path, start, request.taskStatus, agentName);
+                if (!prompt && request.startAgent) prompt = taskPrompt(start.task, request.branch);
             }
             await refreshWorktrees(repoPath);
             // In the background, the user works on something else. Do not move the user to the new worktree.
@@ -697,6 +724,8 @@ export function useWorktreeActions(options: Options) {
         keepCompareRun,
         startInNewWorktree,
         moveTaskToStatus,
+        taskStatusOptions,
+        beginTaskWork,
         createWorktree,
         openPullRequestWorktree,
         findRepoPath,

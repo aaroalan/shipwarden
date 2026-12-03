@@ -60,6 +60,10 @@ shipwarden pr merge 42 --repo acme/api --method squash
 # Create an automation from a description. It starts in dry-run.
 shipwarden automation create "When CI fails on an eng-* branch, send the failed checks to the agent of the worktree"
 
+# Start a worktree from a task. The task moves to the start status of its task manager.
+# Use --task-status <status> for another status, or --keep-task-status for no change.
+shipwarden worktree create eng-42-login --task 86a1b2c --agent claude-code
+
 # Turn an automation off.
 shipwarden automation status nightly-review off
 ```

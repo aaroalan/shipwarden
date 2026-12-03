@@ -582,6 +582,7 @@ export function App() {
         removeWorktreeQuietly: worktreeActions.removeWorktreeQuietly,
         startTaskQuietly: worktreeActions.startTaskQuietly,
         startInNewWorktree: worktreeActions.startInNewWorktree,
+        beginTaskWork: worktreeActions.beginTaskWork,
         stopAgent: tabs.closeSession
     });
     const automationsCount = useAutomationRuns().state.runs.filter(run => run.status === 'pending').length;
@@ -1788,7 +1789,8 @@ export function App() {
                                     {...(newWorktree.task
                                         ? {
                                               title: `Start ${newWorktree.task.task.key ?? newWorktree.task.task.title} in ${repoLabel(newWorktree.repo)}`,
-                                              suggestBranch: () => worktreeActions.suggestTaskBranch(newWorktree.task!.task, newWorktree.repo)
+                                              suggestBranch: () => worktreeActions.suggestTaskBranch(newWorktree.task!.task, newWorktree.repo),
+                                              loadTaskStatuses: () => worktreeActions.taskStatusOptions(newWorktree.task!)
                                           }
                                         : {})}
                                     {...(!newWorktree.start

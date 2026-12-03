@@ -4,6 +4,7 @@ import { branchMatches, manualTarget } from '@shared/automations';
 import type { CliPageRequest, CliPageResult } from '@shared/cli';
 import { applyPlanEdit } from '@shared/plan-edits';
 import { normalizePlan } from '@shared/plans';
+import { taskPrompt } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
 import type { CreatedWorktree, Worktree } from '@shared/worktrees';
 import { automationListQuery } from '../automations/automation-queries';
@@ -13,7 +14,9 @@ import { cachedPlan, createPlan, removePlan, updatePlan } from '../plans/plan-qu
 import { planRunner } from '../plans/plan-runner';
 import { queryClient } from '../query-client';
 import { errorText } from '../util';
-import { phoneStart, phoneTasks, type PhoneStartActions } from './phone-start';
+import { findTask, phoneStart, phoneTasks, type PhoneStartActions } from './phone-start';
+import { recordTaskStart } from './task-links';
+import type { TaskStart } from './use-worktree-actions';
 
 const api = window.shipwarden;
 
@@ -29,6 +32,8 @@ export interface CliBridgeActions extends Pick<PhoneStartActions, 'startTaskQuie
     removeWorktreeQuietly(repoPath: string, worktree: Worktree, deleteBranch: boolean): Promise<string>;
     /** Stops the agent of a terminal session and closes its tab. */
     stopAgent(session: TerminalSession): Promise<void>;
+    /** Links a new worktree to a task and moves the task to its start status. See `useWorktreeActions`. */
+    beginTaskWork(worktreePath: string, start: TaskStart, status?: string | null, agentName?: string): Promise<void>;
 }
 
 async function findWorktree(repoPath: string, worktreePath: string): Promise<Worktree> {
@@ -52,6 +57,8 @@ export async function runCliRequest(
 ): Promise<CliPageResult> {
     switch (request.action) {
         case 'worktree.create': {
+            // The task loads first, so that a wrong task makes no worktree.
+            const task = request.task && (await findTask(request.task.connectionId, request.task.id));
             const worktree = await api.worktrees.create({
                 repoPath: request.repoPath,
                 branch: request.branch,
@@ -61,12 +68,18 @@ export async function runCliRequest(
             await actions.refreshWorktrees(request.repoPath);
             const created = `Created the worktree ${worktree.branch ?? request.branch} in ${worktree.path}.`;
             const result: CliPageResult = { message: created, worktreePath: worktree.path, ...(worktree.branch ? { branch: worktree.branch } : {}) };
+            if (task && request.task) {
+                const start = { task, connectionId: request.task.connectionId, pluginId: request.task.pluginId };
+                await actions.beginTaskWork(worktree.path, start, request.task.status);
+            }
             if (!request.prompt && !request.agentId) return result;
-            const session = await actions.promptAgent(worktree, request.prompt ?? '', {
+            const prompt = request.prompt ?? (task ? taskPrompt(task, worktree.branch ?? request.branch) : '');
+            const session = await actions.promptAgent(worktree, prompt, {
                 repoPath: request.repoPath,
                 newSession: true,
                 ...(request.agentId ? { agentId: request.agentId } : {})
             });
+            if (task) recordTaskStart(worktree.path, task, session.title);
             return { ...result, ...started(session, worktree.path, `${created} Started ${session.title}.`) };
         }
         case 'worktree.remove': {

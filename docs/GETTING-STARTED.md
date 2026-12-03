@@ -243,7 +243,8 @@ ClickUp, Jira, Azure Boards, Trello, and Local tasks.
 5. Click **Save settings**.
 
 In the Tasks view (⌥⌘3), click **Start in worktree** on a task. ShipWarden makes a branch for the task and gives
-the task to a new agent.
+the task to a new agent. The task moves to the start status of its task manager (Settings › Task managers). To use
+another status, or to keep the status, change **Task status** in the dialog.
 
 ### Language servers
 

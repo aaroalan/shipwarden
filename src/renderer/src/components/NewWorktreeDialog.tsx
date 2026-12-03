@@ -4,7 +4,9 @@ import { branchFromName, localNameOfRemote, type BranchList } from '@shared/work
 import { CreationInBackground, stepLabel, useWorktreeProgress, worktreeProgress } from '../app/worktree-progress';
 import { errorText } from '../util';
 import { radioGroupKeys } from './keyboard';
-import { Button, ButtonGroup, Checkbox, Combobox, type ComboboxGroup, IconButton, Input } from './ui';
+import { StatusDot } from './tasks/TaskParts';
+import { defaultTaskStatus, KEEP_STATUS, requestTaskStatus, taskStatusNote, type TaskStatusOptions } from './task-status-choice';
+import { Button, ButtonGroup, Checkbox, Combobox, type ComboboxGroup, IconButton, Input, Select, type SelectOption } from './ui';
 import { useModal } from './use-modal';
 
 export interface NewWorktreeRequest {
@@ -16,8 +18,24 @@ export interface NewWorktreeRequest {
     /** The remote branch to check out and track, for example "origin/feature". Undefined for a new branch. */
     trackRef?: string;
     startAgent: boolean;
+    /**
+     * For a worktree that starts from a task: the name of the status for the task. Null keeps the status of the task.
+     * Undefined: the task gets the start status of its connection (Settings › Task managers).
+     */
+    taskStatus?: string | null;
     /** The ID of the progress of this creation in `worktreeProgress`. */
     progressId?: string;
+}
+
+/** The options of the "Task status" field: no change first, then each status of the task. */
+function taskStatusChoices(options: TaskStatusOptions): SelectOption[] {
+    const { current } = options;
+    return [
+        { value: KEEP_STATUS, label: `Do not change (${current.name})`, icon: <StatusDot status={current} /> },
+        ...options.statuses
+            .filter(status => status.id !== current.id)
+            .map(status => ({ value: status.id, label: status.name, icon: <StatusDot status={status} /> }))
+    ];
 }
 
 /** "new": a new branch from a start point. "remote": a checkout of a remote branch. */
@@ -40,15 +58,18 @@ interface Props {
      * gets the name when it arrives, unless the user typed a branch. `note` shows below the field.
      */
     suggestBranch?: () => Promise<{ branch: string; note?: string }>;
+    /** Loads the statuses for the "Task status" field. Only a worktree that starts from a task has the field. */
+    loadTaskStatuses?: () => Promise<TaskStatusOptions>;
 }
 
 /**
  * The dialog for a new worktree. It has two modes:
  * - New branch: a branch name, a display name and the branch to start from. The name makes the branch name until the user types one.
  * - Remote branch: a remote branch to check out. The local branch gets the same name and tracks the remote branch.
- * In both modes, the user chooses whether an agent starts in the worktree.
+ * In both modes, the user chooses whether an agent starts in the worktree. For a task, the user also chooses the new
+ * status of the task. The default is the start status of the task manager connection.
  */
-export function NewWorktreeDialog({ repoName, repoPath, onClose, onCreate, initialBase, initialRemote, title, suggestBranch }: Props) {
+export function NewWorktreeDialog({ repoName, repoPath, onClose, onCreate, initialBase, initialRemote, title, suggestBranch, loadTaskStatuses }: Props) {
     const [mode, setMode] = useState<Mode>(initialRemote ? 'remote' : 'new');
     const dialog = useRef<HTMLDivElement>(null);
     useModal(dialog);
@@ -71,6 +92,29 @@ export function NewWorktreeDialog({ repoName, repoPath, onClose, onCreate, initi
     const [suggestNote, setSuggestNote] = useState<string>();
     /** True after the user types in the branch field. Then a late suggestion does not replace the text. */
     const typedBranch = useRef(false);
+    const [statusOptions, setStatusOptions] = useState<TaskStatusOptions>();
+    const [statusError, setStatusError] = useState<string>();
+    /** The selected value of the "Task status" field: a status ID or KEEP_STATUS. */
+    const [taskStatus, setTaskStatus] = useState<string>();
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the statuses load one time, when the dialog opens.
+    useEffect(() => {
+        if (!loadTaskStatuses) return;
+        let current = true;
+        loadTaskStatuses().then(
+            options => {
+                if (!current) return;
+                setStatusOptions(options);
+                setTaskStatus(defaultTaskStatus(options));
+            },
+            err => current && setStatusError(errorText(err))
+        );
+        return () => {
+            current = false;
+        };
+    }, []);
+    /** The status for the request. Undefined while the statuses load: then the task gets the start status. */
+    const chosenStatus = statusOptions?.statuses.length && taskStatus ? { taskStatus: requestTaskStatus(statusOptions, taskStatus) } : {};
 
     // biome-ignore lint/correctness/useExhaustiveDependencies: the suggestion runs one time, when the dialog opens.
     useEffect(() => {
@@ -151,7 +195,7 @@ export function NewWorktreeDialog({ repoName, repoPath, onClose, onCreate, initi
                 setError('Choose the remote branch to check out.');
                 return;
             }
-            await create({ name: name.trim(), branch: branchName, trackRef: exists ? undefined : remoteRef, startAgent });
+            await create({ name: name.trim(), branch: branchName, trackRef: exists ? undefined : remoteRef, startAgent, ...chosenStatus });
             return;
         }
         if (!branchName) {
@@ -166,7 +210,7 @@ export function NewWorktreeDialog({ repoName, repoPath, onClose, onCreate, initi
             setError('Choose the branch to start from.');
             return;
         }
-        await create({ name: name.trim(), branch: branchName, baseRef: exists ? undefined : base, startAgent });
+        await create({ name: name.trim(), branch: branchName, baseRef: exists ? undefined : base, startAgent, ...chosenStatus });
     };
 
     /** Runs the creation with a new progress ID. A creation that the user moved to the background has no dialog any more. */
@@ -333,6 +377,25 @@ export function NewWorktreeDialog({ repoName, repoPath, onClose, onCreate, initi
                             {loadError && <span className="form-error">{loadError}</span>}
                             {branches && !exists && base === branches.defaultBase && (
                                 <span className="panel-note">The newest {base} from the remote. The new branch does not track it.</span>
+                            )}
+                        </div>
+                    )}
+                    {loadTaskStatuses && (statusError || !statusOptions || statusOptions.statuses.length > 0) && (
+                        <div className="run-field">
+                            <span className="setting-label">Task status</span>
+                            <Select
+                                value={taskStatus}
+                                options={statusOptions ? taskStatusChoices(statusOptions) : []}
+                                onChange={setTaskStatus}
+                                placeholder={statusError ? 'No statuses' : 'Loading the statuses…'}
+                                disabled={!statusOptions || busy}
+                                aria-label="Task status"
+                                className="new-worktree-base"
+                            />
+                            {statusError ? (
+                                <span className="form-error">The statuses did not load. The task gets the start status. {statusError}</span>
+                            ) : (
+                                statusOptions && <span className="panel-note">{taskStatusNote(statusOptions)}</span>
                             )}
                         </div>
                     )}

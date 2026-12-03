@@ -62,7 +62,7 @@ export async function phoneTasks(): Promise<CliPageResult> {
 }
 
 /** The task from a cached list of the connection, else from the task manager. */
-async function findTask(connectionId: string, taskId: string): Promise<Task> {
+export async function findTask(connectionId: string, taskId: string): Promise<Task> {
     for (const [, list] of queryClient.getQueriesData<Task[]>({ queryKey: [...keyRoots.tasks, 'list', connectionId] })) {
         const task = list?.find(item => item.id === taskId);
         if (task) return task;

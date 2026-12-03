@@ -5,6 +5,7 @@ import { waitForAgent, waitTimeoutMs } from '../cli/agent-wait';
 import { CliError } from '../cli/cli-server';
 import type { McpWorktree } from '../mcp/tools';
 import { findRepo, worktreeAt, type OpCall, type OpHandler } from './ops-runner';
+import { worktreeTaskOf } from './task-ops';
 
 /** The longest prompt text in an approval summary. */
 const MAX_PROMPT_SUMMARY = 120;
@@ -101,7 +102,8 @@ export const CORE_OPS: Record<string, OpHandler> = {
             );
         }
         if (list.some(item => item.repo === repo && item.branch === branch)) throw new CliError('badRequest', `The branch "${branch}" has a worktree already.`);
-        await call.approve(`Create the worktree "${branch}" in ${basename(repo)}`, repo);
+        const task = await worktreeTaskOf(call);
+        await call.approve(`Create the worktree "${branch}" in ${basename(repo)}${task?.summary ?? ''}`, repo);
         const sentAt = call.now();
         const result = await call.page({
             action: 'worktree.create',
@@ -109,7 +111,8 @@ export const CORE_OPS: Record<string, OpHandler> = {
             branch,
             baseRef: call.text('base'),
             agentId: call.text('agent'),
-            prompt: call.text('prompt')
+            prompt: call.text('prompt'),
+            ...(task ? { task: task.page } : {})
         });
         return waitIfAsked(call, result, sentAt);
     },

@@ -1,4 +1,4 @@
-import type { Task, TaskCollection, TaskComment, TaskSource, TaskStatus } from '@shared/tasks';
+import type { ConnectionInfo, Task, TaskCollection, TaskComment, TaskSource, TaskStatus } from '@shared/tasks';
 import { CliError } from '../cli/cli-server';
 import { clip, MAX_COMMENTS, matchStatus, taskSummary } from '../mcp/tools';
 import type { OpCall, OpHandler } from './ops-runner';
@@ -7,7 +7,7 @@ import type { OpCall, OpHandler } from './ops-runner';
 const MAX_LIST = 100;
 
 /** The enabled connection of the "connection" value, else the selected connection, else the only enabled connection. */
-async function connectionOf(call: OpCall): Promise<{ id: string; name: string }> {
+export async function connectionOf(call: OpCall): Promise<ConnectionInfo> {
     const enabled = (await call.service.tasks.connections()).filter(connection => connection.enabled);
     if (enabled.length === 0) throw new CliError('notFound', 'No task manager is connected. Connect one in Settings › Task managers.');
     const names = enabled.map(connection => `"${connection.name}" (${connection.id})`).join(', ');
@@ -52,7 +52,7 @@ function request<T>(call: OpCall, connectionId: string, method: string, params: 
 }
 
 /** The status of a task by its name or ID. A wrong name gives the list of the statuses. */
-async function statusOf(
+export async function statusOf(
     call: OpCall,
     connectionId: string,
     source: TaskSource,
@@ -73,7 +73,7 @@ async function statusOf(
     return status;
 }
 
-function taskLabel(task: Pick<Task, 'key' | 'title'>): string {
+export function taskLabel(task: Pick<Task, 'key' | 'title'>): string {
     return task.key ? `${task.key} "${clip(task.title, 80)}"` : `"${clip(task.title, 80)}"`;
 }
 
@@ -81,6 +81,42 @@ function taskLines(task: Task): string[] {
     const lines = [`${task.key ? `${task.key}: ` : ''}${task.title}`, `Status: ${task.status?.name ?? 'unknown'}`];
     if (task.url) lines.push(task.url);
     return lines;
+}
+
+/** The task of a new worktree (worktree.create), for the page request and the approval summary. */
+export interface WorktreeTask {
+    page: { connectionId: string; pluginId: string; id: string; status?: string | null };
+    /** The text for the approval summary, for example ` for ENG-1, and move ENG-1 to "In progress"`. */
+    summary: string;
+}
+
+/**
+ * Reads the "task", "taskStatus" and "keepTaskStatus" values of worktree.create. Returns undefined without a task.
+ * Checks the task and the status before the approval, so that a wrong value fails without a dialog.
+ */
+export async function worktreeTaskOf(call: OpCall): Promise<WorktreeTask | undefined> {
+    const taskId = call.text('task');
+    const wantedStatus = call.text('taskStatus');
+    const keep = call.flag('keepTaskStatus') === true;
+    if (!taskId) {
+        if (wantedStatus || keep) throw new CliError('badRequest', 'Give "task" with "taskStatus" or "keepTaskStatus".');
+        return undefined;
+    }
+    if (wantedStatus && keep) throw new CliError('badRequest', 'Give "taskStatus" or "keepTaskStatus", not both.');
+    const connection = await connectionOf(call);
+    const source = await call.service.tasks.source(connection.id);
+    const task = await request<Task>(call, connection.id, 'tasks/get', { id: taskId });
+    const label = task.key ?? clip(task.title, 80);
+    const page = { connectionId: connection.id, pluginId: connection.pluginId, id: task.id ?? taskId };
+    if (keep) return { page: { ...page, status: null }, summary: ` for ${label}. ${label} keeps its status` };
+    if (wantedStatus) {
+        if (!source.capabilities.update || !source.capabilities.statuses)
+            throw new CliError('badRequest', `${source.name} cannot change the status of a task. Remove "taskStatus".`);
+        const status = await statusOf(call, connection.id, source, wantedStatus, { id: page.id });
+        return { page: { ...page, status: status.name }, summary: ` for ${label}, and move ${label} to "${status.name}"` };
+    }
+    const start = connection.startStatus;
+    return { page, summary: start ? ` for ${label}, and move ${label} to the start status "${start}"` : ` for ${label}` };
 }
 
 export const TASK_OPS: Record<string, OpHandler> = {

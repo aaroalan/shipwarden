@@ -125,7 +125,19 @@ export function exitCodeOf(code: CliErrorCode): number {
  * The phone app uses the same bridge for its start screen (`phone.tasks`) and its starts (`phone.start`).
  */
 export type CliPageRequest =
-    | { action: 'worktree.create'; repoPath: string; branch: string; baseRef?: string; agentId?: string; prompt?: string }
+    | {
+          action: 'worktree.create';
+          repoPath: string;
+          branch: string;
+          baseRef?: string;
+          agentId?: string;
+          prompt?: string;
+          /**
+           * The task of the new worktree. The worktree links to it. `status` is the name of the status for the task.
+           * Null keeps the status. Without it, the task gets the start status of its connection.
+           */
+          task?: { connectionId: string; pluginId: string; id: string; status?: string | null };
+      }
     | { action: 'worktree.remove'; repoPath: string; worktreePath: string; deleteBranch: boolean }
     | { action: 'agent.start'; repoPath: string; worktreePath: string; agentId?: string; prompt?: string }
     | { action: 'agent.send'; repoPath: string; worktreePath: string; prompt: string; sessionId?: string }
