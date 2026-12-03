@@ -97,7 +97,7 @@ import { collectionsQueryOptions, connectionsQueryOptions } from '../components/
 import { taskQueryKeys } from '../components/tasks/task-view-logic';
 import { loadCollectionTasks } from '../automations/engine';
 import { openPullRequest, openPullRequestUrl } from '../pull-request-links';
-import { GroupReviewCard } from '../components/GroupReviewCard';
+import { GroupReviewCard, inlineKey, PullRequestFeedback } from '../components/GroupReviewCard';
 import { useNavigation } from '../app/navigation';
 import { agentStateStore } from '../terminal/agent-state-store';
 import { keyRoots } from '../query-client';
@@ -123,7 +123,7 @@ import {
 } from './plan-actions';
 import { moveKeyTo } from '../components/reorder';
 import { useReorder } from '../components/use-reorder';
-import { MAX_GROUP_PULL_REQUESTS } from '@shared/pr-groups';
+import { MAX_GROUP_PULL_REQUESTS, parsePullRequestLink, type PrGroup } from '@shared/pr-groups';
 import { branchSummariesQuery } from '../github/use-branch-status';
 
 const api = window.shipwarden;
@@ -2018,7 +2018,7 @@ function PlanRun({ plan, project, repoLabel, repoColor, onOpenWorktree, onClosed
         });
     // The plan runner keeps the index of the step that runs. Thus the order changes only when no step runs.
     const canReorder = plan.status !== 'running' && !plan.steps.some(step => step.status === 'running');
-    const rowProps = { plan, progress, repos: project.repos, repoLabel, onOpenWorktree, act, onMerge: merge };
+    const rowProps = { plan, prGroup: group, progress, repos: project.repos, repoLabel, onOpenWorktree, act, onMerge: merge };
 
     return (
         <div className="flow-page plan-page plan-run-page">
@@ -2078,7 +2078,14 @@ function PlanRun({ plan, project, repoLabel, repoColor, onOpenWorktree, onClosed
                                   : 'Drag a step to change the merge order in its repository.'}
                         </p>
                     )}
-                    {group && <GroupReviewCard group={group} withRun onOpenPullRequest={(repo, number) => openPullRequest(repo, number)} />}
+                    {group && (
+                        <GroupReviewCard
+                            group={group}
+                            withRun
+                            inlineKeys={new Set(planPullRequests(plan).map(inlineKey))}
+                            onOpenPullRequest={(repo, number) => openPullRequest(repo, number)}
+                        />
+                    )}
                     <AddPullRequest plan={plan} repos={project.repos} />
                     <PlanPromptAgents plan={plan} repoLabel={repoLabel} />
                     <PlanDetails plan={plan} />
@@ -2156,6 +2163,8 @@ function NextToMerge({
 
 interface RowProps {
     plan: Plan;
+    /** The PR group of the plan. Its saved review shows under the row of each pull request. */
+    prGroup: PrGroup | undefined;
     progress: StepProgress[];
     /** The repository folders of the project. A linked pull request must be in one of them. */
     repos: readonly string[];
@@ -2284,6 +2293,7 @@ function RunStepRow({
     step,
     index,
     plan,
+    prGroup,
     progress,
     repos,
     onOpenWorktree,
@@ -2303,6 +2313,7 @@ function RunStepRow({
     const link = step.task.kind === 'existing' ? step.task.link : undefined;
     const isOpen = step.status === 'running' || step.status === 'attention' || step.status === 'failed';
     const finished = plan.status === 'done';
+    const pullRequest = useMemo(() => (step.pr ? parsePullRequestLink(step.pr.url) : undefined), [step.pr]);
 
     // A pull request that the user opened by hand, for example after the step failed. The step becomes done, and the
     // row shows the state of the pull request.
@@ -2416,39 +2427,43 @@ function RunStepRow({
     // The checks of a pull request that did not load are not known.
     const checks = item.checks && item.review !== 'unknown' ? CHECKS_TEXT[item.checks] : undefined;
     return (
-        <li className={`plan-run-row ${groupClass(item.group)}${reorder.dropClass}`} title={reorder.hint} {...reorder.dragProps} onKeyDown={reorder.onKeyDown}>
-            <span className={`plan-step-number${item.group === 'merged' || item.group === 'done' ? ' reviewed' : ''}`}>{index + 1}</span>
-            <div className="plan-run-main">
-                <div className="plan-run-title">{step.title}</div>
-                <div className={`plan-run-detail${detail.tone ? ` tone-${detail.tone}` : ''}`} title={detail.text}>
-                    {detail.text}
+        <li className={`plan-run-item${reorder.dropClass}`}>
+            {/* Only the row drags. Thus the user can select the text of the review comments under it. */}
+            <div className={`plan-run-row ${groupClass(item.group)}`} title={reorder.hint} {...reorder.dragProps} onKeyDown={reorder.onKeyDown}>
+                <span className={`plan-step-number${item.group === 'merged' || item.group === 'done' ? ' reviewed' : ''}`}>{index + 1}</span>
+                <div className="plan-run-main">
+                    <div className="plan-run-title">{step.title}</div>
+                    <div className={`plan-run-detail${detail.tone ? ` tone-${detail.tone}` : ''}`} title={detail.text}>
+                        {detail.text}
+                    </div>
+                </div>
+                <div className="plan-run-pr">
+                    {step.pr ? (
+                        <button type="button" className="plan-run-pr-link" title={step.pr.url} onClick={() => openPullRequestUrl(step.pr?.url ?? '')}>
+                            #{step.pr.number}
+                        </button>
+                    ) : (
+                        <span className="plan-run-none">—</span>
+                    )}
+                </div>
+                <div className="plan-run-review">
+                    {review ? (
+                        <span className={`plan-run-state tone-${review.tone}`}>
+                            <i aria-hidden="true" />
+                            {review.label}
+                        </span>
+                    ) : (
+                        <Chip tone={status.tone}>{status.label}</Chip>
+                    )}
+                </div>
+                <div className="plan-run-checks">{checks && <span className={`plan-run-checks-text tone-${checks.tone}`}>{checks.label}</span>}</div>
+                <div className="plan-run-tools">
+                    {action}
+                    <IconButton size="sm" label="More" icon={<MoreHorizontal size={14} />} onClick={event => void menu(event.currentTarget)} />
+                    {reorder.hint && <GripVertical className="drag-grip" size={12} strokeWidth={1.75} aria-hidden="true" />}
                 </div>
             </div>
-            <div className="plan-run-pr">
-                {step.pr ? (
-                    <button type="button" className="plan-run-pr-link" title={step.pr.url} onClick={() => openPullRequestUrl(step.pr?.url ?? '')}>
-                        #{step.pr.number}
-                    </button>
-                ) : (
-                    <span className="plan-run-none">—</span>
-                )}
-            </div>
-            <div className="plan-run-review">
-                {review ? (
-                    <span className={`plan-run-state tone-${review.tone}`}>
-                        <i aria-hidden="true" />
-                        {review.label}
-                    </span>
-                ) : (
-                    <Chip tone={status.tone}>{status.label}</Chip>
-                )}
-            </div>
-            <div className="plan-run-checks">{checks && <span className={`plan-run-checks-text tone-${checks.tone}`}>{checks.label}</span>}</div>
-            <div className="plan-run-tools">
-                {action}
-                <IconButton size="sm" label="More" icon={<MoreHorizontal size={14} />} onClick={event => void menu(event.currentTarget)} />
-                {reorder.hint && <GripVertical className="drag-grip" size={12} strokeWidth={1.75} aria-hidden="true" />}
-            </div>
+            {prGroup && pullRequest && <PullRequestFeedback group={prGroup} pr={pullRequest} />}
         </li>
     );
 }

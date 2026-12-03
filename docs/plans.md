@@ -157,8 +157,9 @@ order. "Duplicate as a new draft" makes a new draft with the same steps and task
 gets one at this time. An agent then reviews all pull requests in one run. See [PR groups](pr-groups.md).
 
 The page of a plan with a PR group shows the "Review" card. "Review with agent" in the card starts the group review from
-the plan page. The card shows the saved review of the group: the summary, and the comments of each pull request in one
-list. You can send the comments to the agents and clear the review from the card. See
+the plan page. The card shows the summary of the saved review. The comments of each pull request show inline, under the
+row of its step. Select the comments in the rows, then send them to the agents from the card. You can also clear the
+review from the card. See
 [The review card](pr-groups.md#the-review-card).
 
 The plans are in `plans.json` in the app data folder. Deleting a project deletes its plans. Deleting a plan does not

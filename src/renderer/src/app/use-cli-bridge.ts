@@ -11,7 +11,7 @@ import type { CreatedWorktree, Worktree } from '@shared/worktrees';
 import { automationListQuery } from '../automations/automation-queries';
 import { automationEngine } from '../automations/engine';
 import { branchSummariesQuery } from '../github/use-branch-status';
-import { clearGroupReview, loadGroups, sendGroupReviewComments } from '../github/pr-group-store';
+import { clearGroupReview, editGroupReviewComment, loadGroups, sendGroupReviewComments } from '../github/pr-group-store';
 import { cachedPlan, createPlan, removePlan, updatePlan } from '../plans/plan-queries';
 import { planRunner } from '../plans/plan-runner';
 import { queryClient } from '../query-client';
@@ -124,6 +124,7 @@ export async function runCliRequest(
             return runPlanRequest(request);
         case 'group.review.send':
         case 'group.review.clear':
+        case 'group.review.comment':
             return runGroupRequest(request);
     }
 }
@@ -135,6 +136,10 @@ async function runGroupRequest(request: Extract<CliPageRequest, { action: `group
     if (request.action === 'group.review.clear') {
         await clearGroupReview(request.groupId);
         return { message: 'Cleared the review of the PR group.' };
+    }
+    if (request.action === 'group.review.comment') {
+        await editGroupReviewComment(request.groupId, request.commentId, request.body);
+        return { message: request.body === undefined ? `Removed the comment ${request.commentId}.` : `Changed the comment ${request.commentId}.` };
     }
     const { results, sent } = await sendGroupReviewComments(request.groupId, request.commentIds, request.push);
     const failed = results.filter(item => item.error);
