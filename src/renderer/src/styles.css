@@ -14078,7 +14078,7 @@ button.pr-summary-cell:hover {
     background: var(--card);
 }
 
-.review-group-row,
+.review-home-group-row,
 .pr-row {
     width: 100%;
     border: 0;
@@ -14094,19 +14094,19 @@ button.pr-summary-cell:hover {
     border-bottom: 0;
 }
 
-.review-group-row:hover,
+.review-home-group-row:hover,
 .pr-row:hover {
     background: var(--hover);
 }
 
-.review-group-row:focus-visible,
+.review-home-group-row:focus-visible,
 .pr-row:focus-visible {
     outline: none;
     background: var(--selected);
     box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.review-group-row {
+.review-home-group-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 72px 80px 150px;
     align-items: center;
@@ -14540,7 +14540,7 @@ button.pr-summary-cell:hover {
         display: none;
     }
 
-    .review-group-row {
+    .review-home-group-row {
         grid-template-columns: minmax(0, 1fr) 72px 120px;
     }
 
