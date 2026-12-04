@@ -277,6 +277,11 @@ export interface AutomationBinding {
      */
     factories?: string[];
     /**
+     * For a pull request or agent automation in no factory. True: the automation also acts on the repositories that are
+     * in a factory. False: it skips them. Undefined: the default of `includesFactoryRepos` in `src/shared/factories.ts`.
+     */
+    includeFactoryRepos?: boolean;
+    /**
      * Only at run time, never in a file: the repositories that the automation skips, because they are in a factory
      * that the automation is not in. `scopedAutomations` sets it.
      */
@@ -1088,9 +1093,11 @@ function normalizeBinding(value: unknown, trigger: Trigger): AutomationBinding {
     const labelRepos = actsOnTasks(trigger) ? normalizeLabelRepos(raw.labelRepos) : [];
     const secrets = normalizeSecrets(raw.secrets);
     const factories = names(raw.factories)?.filter(id => isAutomationId(id));
+    const includeFactoryRepos = typeof raw.includeFactoryRepos === 'boolean' ? raw.includeFactoryRepos : undefined;
     return {
         ...(repos && repos.length > 0 ? { repos } : {}),
         ...(factories && factories.length > 0 ? { factories } : {}),
+        ...(includeFactoryRepos !== undefined ? { includeFactoryRepos } : {}),
         ...(connectionId ? { connectionId } : {}),
         ...(collections.length > 0 ? { collections } : {}),
         ...(labelRepos.length > 0 ? { labelRepos } : {}),

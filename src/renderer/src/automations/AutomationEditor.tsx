@@ -40,7 +40,7 @@ import {
 } from '@shared/automations';
 import type { AgentDefinition } from '@shared/settings';
 import { STATIONS, stationByTrigger } from '@shared/blueprints';
-import { scopedAutomations, type Factory } from '@shared/factories';
+import { includesFactoryRepos, scopedAutomations, type Factory } from '@shared/factories';
 import type { TaskCollection } from '@shared/tasks';
 import { Age, Button, ButtonGroup, Checkbox, Combobox, cx, IconButton, Input, Select, sortedGroups } from '../components/ui';
 import { collectionsQueryOptions, connectionsQueryOptions } from '../components/tasks/use-task-source';
@@ -536,8 +536,17 @@ export function AutomationEditor({ initial, previousId, imported, drafted, repos
                                     <div className="flow-field">
                                         <span className="automation-field-label">Factories</span>
                                         <FactoryTags factories={factories} selected={draft.binding.factories ?? []} onChange={setFactories} />
-                                        {actsOnWorktrees(trigger) && myFactories.length === 0 && (
-                                            <p className="automation-hint">In no factory, the automation skips the repositories that are in a factory.</p>
+                                        {factories.length > 0 && actsOnWorktrees(trigger) && myFactories.length === 0 && (
+                                            <Checkbox
+                                                label={
+                                                    trigger.type === 'manual'
+                                                        ? 'Also show on repositories in a factory'
+                                                        : 'Also run on repositories in a factory'
+                                                }
+                                                title="A factory has its own automations for its repositories. Select this to use this automation there too."
+                                                checked={includesFactoryRepos(draft)}
+                                                onChange={checked => change({ binding: { ...draft.binding, includeFactoryRepos: checked } })}
+                                            />
                                         )}
                                     </div>
                                 )}

@@ -7,7 +7,8 @@ import { AutomationError, actsOnWorktrees, isAutomationId, uniqueId, type Automa
  * - A repository is in one factory at most. One factory can have many repositories.
  * - An automation can be in many factories. Its binding has the IDs (`binding.factories`).
  * - A pull request or agent automation in a factory acts on the repositories of its factories.
- * - A pull request or agent automation in no factory skips the repositories that are in a factory.
+ * - A pull request or agent automation in no factory acts on its own repositories (empty: all).
+ *   `binding.includeFactoryRepos` selects if it also acts on the repositories in a factory (see `includesFactoryRepos`).
  * - A task, schedule, or usage automation keeps its own repository. A factory only shows it on its map.
  *
  * The factories are local to this Mac, because they contain repository folders. They are in one file:
@@ -141,6 +142,16 @@ export function newFactoryId(name: string, factories: readonly Factory[]): strin
     );
 }
 
+/**
+ * True when an automation in no factory also acts on the repositories in a factory. The user sets it with
+ * `binding.includeFactoryRepos`. The default is true for a button, because it runs only when the user clicks it. It
+ * is also true for an automation with its own repositories, because the user selected them. The default is false for
+ * an event automation on all repositories, so that it does not do the work of a factory a second time.
+ */
+export function includesFactoryRepos(automation: Pick<Automation, 'trigger' | 'binding'>): boolean {
+    return automation.binding.includeFactoryRepos ?? (automation.trigger.type === 'manual' || !!automation.binding.repos?.length);
+}
+
 /* ------------------------------------------------------------------------------------------------------------------ */
 /* Scope at run time                                                                                                  */
 /* ------------------------------------------------------------------------------------------------------------------ */
@@ -151,8 +162,9 @@ export function newFactoryId(name: string, factories: readonly Factory[]): strin
  *
  * - A pull request or agent automation in a factory acts on the repositories of its factories. When these factories
  *   have no repository, the automation acts nowhere, and the copy is "off".
- * - A pull request or agent automation in no factory acts on its own repositories (empty: all), but not on a repository
- *   in a factory.
+ * - A pull request or agent automation in no factory acts on its own repositories (empty: all). When
+ *   `includesFactoryRepos` is false, it skips the repositories in a factory. When all its own repositories are in a
+ *   factory, the copy is "off".
  * - The other automations do not change.
  */
 export function scopedAutomations(automations: readonly Automation[], factories: readonly Factory[]): Automation[] {
@@ -165,7 +177,7 @@ export function scopedAutomations(automations: readonly Automation[], factories:
             const binding = { ...automation.binding, repos, skipRepos: undefined };
             return repos.length > 0 ? { ...automation, binding } : { ...automation, status: 'off', binding };
         }
-        if (inFactories.length === 0) return automation;
+        if (inFactories.length === 0 || includesFactoryRepos(automation)) return automation;
         const repos = automation.binding.repos?.filter(repo => !inFactories.includes(repo));
         if (repos && repos.length === 0) return { ...automation, status: 'off' };
         return { ...automation, binding: { ...automation.binding, ...(repos ? { repos } : {}), skipRepos: inFactories } };
