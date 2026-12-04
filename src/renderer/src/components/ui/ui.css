@@ -622,6 +622,34 @@
     color: var(--muted);
 }
 
+/* A combobox as the title of a page header, for example the repository of a Review page. */
+.select-button.combobox-title {
+    gap: 8px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-strong);
+    font-size: 17px;
+    font-weight: 600;
+}
+
+.select-button.combobox-title:hover,
+.select-button.combobox-title.on {
+    background: var(--hover);
+}
+
+.select-button.combobox-title .select-value.placeholder {
+    color: var(--text-strong);
+}
+
+.select-button.combobox-title .combobox-group-prefix {
+    color: var(--muted);
+    font-weight: 500;
+}
+
+.select-button.combobox-title > svg:last-child {
+    margin-left: 0;
+}
+
 /* A label above a control, with help text or an error below it. */
 .field {
     display: flex;

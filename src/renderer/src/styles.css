@@ -6836,39 +6836,14 @@ button:focus-visible,
 }
 
 .review-repo-select {
-    max-width: 280px;
+    min-width: 0;
+    max-width: 420px;
 }
 
-.review-people-select {
-    max-width: 180px;
-}
-
-/*
- * The header of the repository page has the repository and four filters in the scope. On a narrower page, the meta line
- * goes and the filter field gets narrower first. Only a narrow page puts the controls on more rows.
- */
-@container page (max-width: 1440px) {
-    .review-repo-header .page-header-meta {
-        display: none;
-    }
-
+/* On a narrow page, the filter field of the repository page gets narrower first. */
+@container page (max-width: 900px) {
     .review-repo-header .filter-field {
         width: 180px;
-    }
-}
-
-@container page (max-width: 1320px) {
-    .review-repo-header {
-        flex-wrap: wrap;
-        height: auto;
-        min-height: var(--page-header-height);
-        padding-block: 10px;
-        row-gap: 8px;
-    }
-
-    .review-repo-header .page-header-scope {
-        flex-wrap: wrap;
-        row-gap: 8px;
     }
 }
 
@@ -6886,15 +6861,6 @@ button:focus-visible,
 
 .review-list[hidden] {
     display: none;
-}
-
-/* The filter field of the entry page of the Review view. */
-
-/* The row of the "Show all repositories" button, under the project repositories. */
-.review-show-all-row {
-    display: flex;
-    justify-content: flex-end;
-    padding: 14px var(--gutter);
 }
 
 /* The link from a pull request back to the list of the repository. */
@@ -13254,13 +13220,6 @@ button.pr-summary-cell:hover {
     flex-direction: column;
 }
 
-/* PR groups: a saved list of pull requests that an agent reviews together. */
-.review-section-title .button {
-    margin: -4px 0;
-    letter-spacing: normal;
-    text-transform: none;
-}
-
 .review-group-page {
     flex: 1;
     min-height: 0;
@@ -13915,18 +13874,26 @@ button.pr-summary-cell:hover {
     overflow-y: auto;
 }
 
-.review-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px 96px 96px 72px 120px;
-    align-items: center;
-    gap: 12px;
-    padding: 10px var(--gutter);
+/* The centered column of a Review page. */
+.review-column {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 28px var(--gutter) 40px;
 }
 
-.review-grid-head,
-.review-section-title {
-    margin: 0;
-    border-bottom: 1px solid var(--border);
+.review-column > .inline-tip {
+    margin-bottom: 20px;
+}
+
+/* The caps eyebrow of a group on the entry page: a title, a space, then a count, a link, or a button. */
+.review-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    margin: 0 0 12px;
     color: var(--muted);
     font-size: 11px;
     font-weight: 600;
@@ -13934,15 +13901,184 @@ button.pr-summary-cell:hover {
     text-transform: uppercase;
 }
 
-.review-section-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 18px var(--gutter) 8px;
+.review-eyebrow .button,
+.review-eyebrow .link-button {
+    letter-spacing: normal;
+    text-transform: none;
 }
 
-.review-repo-row,
-.review-idle-row,
+.review-eyebrow-meta {
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.review-home-section + .review-home-section {
+    margin-top: 40px;
+}
+
+/* The row of large numbers at the top of the entry page. */
+.review-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 56px;
+    margin: 4px 0 44px;
+}
+
+.review-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* The same number style as the stats of the Dashboard (.dash-stat-count). */
+.review-stat-value {
+    color: var(--text-strong);
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+}
+
+.review-stat-value.accent {
+    color: var(--accent);
+}
+.review-stat-value.warning {
+    color: var(--tone-warning-text);
+}
+.review-stat-value.danger {
+    color: var(--tone-danger-text);
+}
+.review-stat-value.zero {
+    color: var(--muted);
+}
+
+.review-stat-label {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* The cards of the repositories that wait on the user. */
+.review-repo-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 14px;
+}
+
+.review-repo-card {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.review-repo-card:hover {
+    border-color: var(--control-border);
+}
+
+.review-repo-card:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.review-repo-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.review-repo-card-name {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.review-repo-label {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 15px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.review-repo-label strong {
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.review-repo-meta {
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+.review-repo-card-head .checks-label {
+    font-size: 12.5px;
+}
+
+.review-repo-card-counts {
+    display: flex;
+    align-items: flex-end;
+    gap: 40px;
+}
+
+.review-card-count {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 64px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.review-card-count-value {
+    color: var(--text-strong);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.review-card-count-value.accent {
+    color: var(--accent);
+}
+.review-card-count-value.zero {
+    color: var(--muted);
+}
+
+.review-card-oldest {
+    align-items: flex-end;
+    min-width: 0;
+    margin-left: auto;
+}
+
+.review-card-oldest .age {
+    font-size: 15px;
+}
+
+.review-card-oldest .age:not(.warning):not(.danger) {
+    color: var(--text-strong);
+}
+
+/* A card that holds rows, for example the PR groups or the pull requests of a section. */
+.review-card {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    background: var(--card);
+}
+
+.review-group-row,
 .pr-row {
     width: 100%;
     border: 0;
@@ -13954,28 +14090,31 @@ button.pr-summary-cell:hover {
     cursor: pointer;
 }
 
-.review-repo-row:hover,
-.review-idle-row:hover,
+.review-card > :last-child {
+    border-bottom: 0;
+}
+
+.review-group-row:hover,
 .pr-row:hover {
     background: var(--hover);
 }
 
-.review-repo-row:focus-visible,
-.review-idle-row:focus-visible,
+.review-group-row:focus-visible,
 .pr-row:focus-visible {
     outline: none;
     background: var(--selected);
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.review-repo-name {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
+.review-group-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px 80px 150px;
+    align-items: center;
+    gap: 16px;
+    padding: 13px 20px;
 }
 
-.review-repo-name strong {
+.review-group-name {
     overflow: hidden;
     color: var(--text-strong);
     font-weight: 600;
@@ -13983,33 +14122,53 @@ button.pr-summary-cell:hover {
     white-space: nowrap;
 }
 
-.review-repo-meta {
+.review-group-count,
+.review-group-repos,
+.review-group-reviewed {
     color: var(--muted);
-    font-size: 12px;
-}
-
-.review-idle-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 9px var(--gutter);
-}
-
-.review-idle-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 12.5px;
     white-space: nowrap;
 }
 
-.review-idle-meta {
-    flex: none;
-    color: var(--muted);
-    font-size: 12px;
+.review-group-reviewed {
+    text-align: right;
 }
 
-.count-pill-none {
+/* The chips of the repositories with nothing waiting. */
+.review-repo-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.review-repo-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.review-repo-chip:hover {
+    background: var(--hover);
+}
+
+.review-repo-chip:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.review-repo-chip-count {
     color: var(--muted);
+    font-family: "JetBrains Mono", Menlo, monospace;
+    font-size: 11.5px;
 }
 
 .checks-label {
@@ -14119,43 +14278,109 @@ button.pr-summary-cell:hover {
     color: var(--info);
 }
 
-.pr-row-since {
+/* A section of the pull request list: a header with a title, a meta line, and the size, then a card with the rows. */
+.review-section + .review-section {
+    margin-top: 32px;
+}
+
+.review-section-head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 4px 12px;
+}
+
+.review-section-head h3 {
+    margin: 0;
+    color: var(--text-strong);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.review-section-link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.review-section-link:hover {
+    text-decoration: underline;
+}
+
+.review-section-meta {
+    color: var(--muted);
+    font-size: 12.5px;
 }
 
 .pr-row {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) 110px 150px 56px 40px 28px;
-    align-items: start;
-    gap: 12px;
-    padding: 12px var(--gutter);
+    grid-template-columns: 24px minmax(0, 1fr) 48px 112px 20px 36px 28px;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px 12px 20px;
 }
 
-.pr-row-icon {
-    margin-top: 2px;
+/* The left column of a row: a dot, with a line to the rows of the same stack. */
+.pr-row-rail {
+    position: relative;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
-.pr-row-icon.new,
-.pr-row-icon.other {
-    color: var(--ok);
+.pr-row-rail::before,
+.pr-row-rail::after {
+    position: absolute;
+    left: 50%;
+    width: 1.5px;
+    margin-left: -0.75px;
+    background: var(--control-border);
+    content: none;
 }
-.pr-row-icon.re-review {
-    color: var(--info);
+
+.pr-row-rail.up::before {
+    top: -12px;
+    bottom: 50%;
+    content: "";
 }
-.pr-row-icon.waiting {
-    color: var(--muted);
+
+.pr-row-rail.down::after {
+    top: 50%;
+    bottom: -13px;
+    content: "";
 }
-.pr-row-icon.mine {
-    color: var(--info);
+
+.pr-dot {
+    position: relative;
+    z-index: 1;
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
 }
-.pr-row-icon.draft {
-    color: var(--muted);
+
+.pr-dot.new,
+.pr-dot.other {
+    background: var(--ok);
 }
-.pr-row-icon.merged {
-    color: var(--purple);
+.pr-dot.re-review,
+.pr-dot.mine {
+    background: var(--info);
+}
+.pr-dot.waiting {
+    background: var(--muted);
+}
+.pr-dot.merged {
+    background: var(--purple);
+}
+.pr-dot.draft {
+    border: 1.5px solid var(--muted);
+    background: var(--card);
 }
 
 .pr-row-main {
@@ -14174,6 +14399,7 @@ button.pr-summary-cell:hover {
 
 .pr-row-title-text {
     color: var(--text-strong);
+    font-size: 14px;
     font-weight: 600;
     line-height: 1.35;
     overflow-wrap: anywhere;
@@ -14185,7 +14411,14 @@ button.pr-summary-cell:hover {
     align-items: center;
     gap: 0 4px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 12.5px;
+}
+
+.pr-row-since {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
 }
 
 .pr-review-state.changes_requested {
@@ -14195,14 +14428,39 @@ button.pr-summary-cell:hover {
     color: var(--ok);
 }
 
-.pr-row-checks,
-.pr-row-comments,
+.pr-row-comments {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pr-row > .checks-label {
+    justify-content: center;
+}
+
 .pr-row-age {
-    font-size: 12.5px;
+    text-align: right;
+}
+
+/* The added and the removed lines of a row or a section. */
+.diff-stat {
+    font-family: "JetBrains Mono", Menlo, monospace;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
     white-space: nowrap;
 }
 
-.pr-row-comments {
+.diff-stat .additions {
+    color: var(--ok);
+}
+.diff-stat .deletions {
+    color: var(--danger);
+}
+.diff-stat .zero {
     color: var(--muted);
 }
 
@@ -14210,7 +14468,6 @@ button.pr-summary-cell:hover {
 .pr-row-actions {
     display: flex;
     justify-content: flex-end;
-    margin-top: -4px;
 }
 
 .pr-row-actions .icon-button:not(.on) {
@@ -14227,42 +14484,38 @@ button.pr-summary-cell:hover {
     color: var(--muted);
 }
 
-.pr-row-size {
+.review-waiting-note {
+    margin: 16px 4px 0;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+/* The Filters popover of the repository page. */
+.review-filters {
+    width: 300px;
+    padding: 12px;
+}
+
+.review-filters [role="dialog"] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.review-filters-field {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    font-size: 12px;
-    white-space: nowrap;
 }
 
-.diff-bar {
-    width: 100px;
-    height: 3px;
-    overflow: hidden;
-    border-radius: 2px;
-    background: var(--raised);
+.review-filters-field .combobox,
+.review-filters-field .combobox-button {
+    width: 100%;
 }
 
-.diff-bar > span {
-    display: block;
-    height: 100%;
-}
-
-.diff-bar > .small {
-    background: var(--info);
-}
-.diff-bar > .medium {
-    background: var(--warning);
-}
-.diff-bar > .large {
-    background: var(--danger);
-}
-
-.review-waiting-note {
-    margin: 0;
-    padding: 16px var(--gutter);
-    color: var(--muted);
-    font-size: 12.5px;
+.review-filters-footer {
+    display: flex;
+    justify-content: flex-end;
 }
 
 .review-queue-bar {
@@ -14278,17 +14531,20 @@ button.pr-summary-cell:hover {
 }
 
 @media (max-width: 900px) {
-    .review-grid {
-        grid-template-columns: minmax(0, 1fr) 64px 64px 64px 48px 96px;
-        gap: 8px;
-    }
-
     .pr-row {
-        grid-template-columns: 16px minmax(0, 1fr) 96px 40px 28px;
+        grid-template-columns: 24px minmax(0, 1fr) 20px 36px 28px;
     }
 
-    .pr-row-size,
-    .pr-row-comments {
+    .pr-row > .pr-row-comments,
+    .pr-row > .diff-stat {
+        display: none;
+    }
+
+    .review-group-row {
+        grid-template-columns: minmax(0, 1fr) 72px 120px;
+    }
+
+    .review-group-repos {
         display: none;
     }
 }

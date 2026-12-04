@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
 /** The space between the anchor and the popover, in pixels. */
@@ -28,6 +28,12 @@ export function popoverPosition(anchor: Rect, size: { width: number; height: num
         : { left, top: anchor.bottom + GAP, maxHeight, minWidth: anchor.width };
 }
 
+/**
+ * Each popover gives its children a function that adds a popover in the popover, for example the list of a Combobox
+ * in a Filters popover. A click or a scroll in the inner popover then does not close the outer popover.
+ */
+const NestedLayers = createContext<((layer: RefObject<HTMLElement | null>) => () => void) | null>(null);
+
 interface Props {
     /** The element that the popover shows below, for example the button that opens it. */
     anchor: RefObject<HTMLElement | null>;
@@ -45,6 +51,15 @@ export function Popover({ anchor, onClose, className, children }: Props) {
     const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden', top: 0, left: 0 });
     const close = useRef(onClose);
     close.current = onClose;
+    const nested = useRef(new Set<RefObject<HTMLElement | null>>());
+    const [addNested] = useState(() => (layer: RefObject<HTMLElement | null>) => {
+        nested.current.add(layer);
+        return () => {
+            nested.current.delete(layer);
+        };
+    });
+    const addToParent = useContext(NestedLayers);
+    useEffect(() => addToParent?.(ref), [addToParent]);
 
     useLayoutEffect(() => {
         const place = () => {
@@ -64,12 +79,20 @@ export function Popover({ anchor, onClose, className, children }: Props) {
         // The content can change its size, for example when the options load. Then the position changes too.
         const observer = new ResizeObserver(place);
         if (ref.current) observer.observe(ref.current);
-        const inside = (target: EventTarget | null) => target instanceof Node && (!!ref.current?.contains(target) || !!anchor.current?.contains(target));
+        const inside = (target: EventTarget | null) =>
+            target instanceof Node &&
+            (!!ref.current?.contains(target) || !!anchor.current?.contains(target) || [...nested.current].some(layer => !!layer.current?.contains(target)));
         const onDown = (event: MouseEvent) => {
             if (!inside(event.target)) close.current();
         };
         const onScroll = (event: Event) => {
-            if (!(event.target instanceof Node && ref.current?.contains(event.target))) close.current();
+            if (
+                !(
+                    event.target instanceof Node &&
+                    (ref.current?.contains(event.target) || [...nested.current].some(layer => layer.current?.contains(event.target as Node)))
+                )
+            )
+                close.current();
         };
         window.addEventListener('mousedown', onDown, true);
         window.addEventListener('scroll', onScroll, true);
@@ -84,7 +107,7 @@ export function Popover({ anchor, onClose, className, children }: Props) {
 
     return createPortal(
         <div ref={ref} className={`popover${className ? ` ${className}` : ''}`} style={style}>
-            {children}
+            <NestedLayers.Provider value={addNested}>{children}</NestedLayers.Provider>
         </div>,
         document.body
     );

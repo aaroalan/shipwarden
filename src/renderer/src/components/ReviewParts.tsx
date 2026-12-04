@@ -2,7 +2,6 @@ import { Fragment, useEffect, useRef, type RefObject } from 'react';
 import { CircleCheck, CircleX, Clock } from 'lucide-react';
 import { checkLevel, type CheckSummary } from '@shared/review-queue';
 import { NAV_ITEM } from '../keyboard/list-nav';
-import { Count } from './ui';
 
 /** One entry of the key legend at the bottom of a page. */
 export interface LegendItem {
@@ -26,38 +25,38 @@ export function KeyLegend({ items }: { items: LegendItem[] }) {
     );
 }
 
-/** A count in a column. Zero shows a dash. Use the accent tone only for a count that needs the user. */
-export function CountPill({ value, tone = 'neutral' }: { value: number; tone?: 'neutral' | 'accent' }) {
-    if (value === 0) return <span className="count-pill-none">—</span>;
-    return <Count value={value} tone={tone} />;
+/** The text of the checks of one pull request, for a tooltip or a screen reader. */
+export function checksText(checks: CheckSummary): string {
+    const level = checkLevel(checks);
+    if (level === 'failing') return `${checks.failing || 1} failing`;
+    if (level === 'running') return 'Checks are running';
+    if (level === 'passing') return 'Checks pass';
+    return 'No checks';
 }
 
-/** The checks of one pull request, as an icon and a short text. */
-export function ChecksLabel({ checks }: { checks: CheckSummary }) {
+/** The checks of one pull request, as an icon with the text as its tooltip. A pull request without checks shows nothing. */
+export function ChecksIcon({ checks }: { checks: CheckSummary }) {
     const level = checkLevel(checks);
-    const props = { size: 14, strokeWidth: 1.8 };
-    if (level === 'failing')
-        return (
-            <span className="checks-label failing">
-                <CircleX {...props} />
-                {checks.failing || 1} failing
-            </span>
-        );
-    if (level === 'running')
-        return (
-            <span className="checks-label running">
-                <Clock {...props} />
-                Running
-            </span>
-        );
-    if (level === 'passing')
-        return (
-            <span className="checks-label passing">
-                <CircleCheck {...props} />
-                Checks pass
-            </span>
-        );
-    return <span className="checks-label none">No checks</span>;
+    const props = { size: 15, strokeWidth: 1.8, 'aria-hidden': true };
+    const icon =
+        level === 'failing' ? <CircleX {...props} /> : level === 'running' ? <Clock {...props} /> : level === 'passing' ? <CircleCheck {...props} /> : null;
+    if (!icon) return <span className="checks-label none" title="No checks" />;
+    return (
+        <span className={`checks-label ${level}`} title={checksText(checks)} role="img" aria-label={checksText(checks)}>
+            {icon}
+        </span>
+    );
+}
+
+/** The added and the removed lines, for example "+38 −0". A zero shows in the muted color. */
+export function DiffStat({ additions, deletions, title }: { additions: number; deletions: number; title?: string }) {
+    const format = (value: number) => value.toLocaleString('en-US');
+    return (
+        <span className="diff-stat" title={title}>
+            <span className={additions > 0 ? 'additions' : 'zero'}>+{format(additions)}</span>{' '}
+            <span className={deletions > 0 ? 'deletions' : 'zero'}>−{format(deletions)}</span>
+        </span>
+    );
 }
 
 /** Joins the parts with a middle dot. */

@@ -267,6 +267,7 @@ export function ReviewView({
                 onOpen={number => go(repo, number)}
                 onCheckout={onNewWorktree && (target => onNewWorktree(repoRef, target))}
                 onHandToAgent={number => void handToAgent(number)}
+                onOpenGroup={id => onRoute({ page: groupPage(id) })}
             />
 
             {selected && (

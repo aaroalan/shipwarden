@@ -78,6 +78,8 @@ interface Props {
     /** More classes for the box around the button, for example for its width. */
     className?: string;
     size?: ControlSize;
+    /** "title" shows the button as the title of a page header: large text, with no border and no fill. */
+    variant?: 'field' | 'title';
     /** The name of the control for a screen reader, when no label element holds it. */
     'aria-label'?: string;
     /** Called when the popover opens. Use it to load the items only when the user needs them. */
@@ -105,6 +107,7 @@ export function Combobox({
     title,
     className,
     size,
+    variant = 'field',
     'aria-label': ariaLabel,
     onOpen,
     onClose,
@@ -209,7 +212,7 @@ export function Combobox({
             <button
                 ref={trigger}
                 type="button"
-                className={inputClass(size, { className: cx('select-button', 'combobox-button', open && 'on') })}
+                className={inputClass(size, { className: cx('select-button', 'combobox-button', variant === 'title' && 'combobox-title', open && 'on') })}
                 disabled={disabled}
                 title={title}
                 aria-label={ariaLabel}
