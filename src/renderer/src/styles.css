@@ -20517,3 +20517,166 @@ body.resizing-rows * {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
 }
+
+/* The progress of a task, as a delivery tracker: the stations of the factory line on one track. The steps before the
+   current step are done. A narrow window scrolls the track. Each state uses a status color, never the accent. */
+.task-track {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(76px, 1fr));
+    gap: 0 8px;
+    margin: 0;
+    padding: 2px 0;
+    overflow-x: auto;
+    list-style: none;
+}
+
+.task-track-step {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+/* The line from the node of the step before to this node. It fills when the progress reaches this step. */
+.task-track-step + .task-track-step::before {
+    position: absolute;
+    top: 9px;
+    right: calc(50% + 10px);
+    left: calc(-50% - 8px + 10px);
+    height: 2px;
+    border-radius: 1px;
+    background: var(--border);
+    content: "";
+}
+
+.task-track-step:not(.todo) + .task-track-step:not(.todo)::before {
+    background: var(--ok);
+}
+
+.task-track-node {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    box-sizing: border-box;
+    border: 2px solid color-mix(in srgb, var(--muted) 55%, transparent);
+    border-radius: 50%;
+    color: var(--bg);
+}
+
+.task-track-step.done .task-track-node {
+    border-color: var(--ok);
+    background: var(--ok);
+}
+
+.task-track-step.working .task-track-node {
+    border-color: var(--pending);
+    background: var(--tone-pending-bg);
+    animation: task-track-pulse 1.6s ease-out infinite;
+}
+
+.task-track-step.waiting .task-track-node {
+    border-color: var(--info);
+    background: var(--tone-info-bg);
+}
+
+.task-track-step.blocked .task-track-node {
+    border-color: var(--danger);
+    background: var(--danger);
+}
+
+@keyframes task-track-pulse {
+    0% {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--pending) 45%, transparent);
+    }
+
+    100% {
+        box-shadow: 0 0 0 7px transparent;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .task-track-step.working .task-track-node {
+        animation: none;
+    }
+}
+
+.task-track-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.task-track-step.done .task-track-label {
+    color: var(--text);
+}
+
+.task-track-step.current .task-track-label {
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.task-track-auto {
+    display: inline-flex;
+    color: var(--muted);
+}
+
+/* The pull requests of a task under its track: one row for each pull request. With two or more, each row has the four
+   steps of its pull request on a compact track. */
+.task-lanes {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 16px 0 0;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--border);
+    list-style: none;
+}
+
+.task-lane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.task-lane-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.task-lane-name {
+    flex: none;
+    font-family: "JetBrains Mono", Menlo, monospace;
+    font-size: 12px;
+}
+
+.task-lane-summary {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.task-lane.closed .task-lane-summary {
+    text-decoration: line-through;
+}
+
+.task-track.compact {
+    grid-template-columns: repeat(4, minmax(64px, 1fr));
+    max-width: 440px;
+}

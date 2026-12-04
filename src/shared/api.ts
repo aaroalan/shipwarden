@@ -42,6 +42,7 @@ import type { PullRequestStack, StackPullRequest } from './pr-stack';
 import type { ReviewProviderChange, ReviewProviderInfo, ReviewProviderKind, ReviewTokenSource } from './review-providers';
 import type { LspInstallState, LspMissingServer, LspServerInfo, LspServerMessage } from './lsp';
 import type { ConnectionChange, ConnectionInfo, PluginInfo, Task, TaskLink, TaskScope, TaskSource } from './tasks';
+import type { TaskPullRequest, TaskPullRequestState } from './task-pull-requests';
 import type { AgentPullRequestChange, McpApprovals, McpWatch } from './mcp';
 import type { CliInstallState, CliPageRequest, CliPageResult } from './cli';
 import type { AgentUpdate } from './agents';
@@ -819,7 +820,19 @@ export interface ShipWardenApi {
         /** Sends a protocol request, for example "tasks/list", to the plugin of a connection. */
         request(connectionId: string, method: string, params: unknown): Promise<unknown>;
         links(): Promise<Record<string, TaskLink>>;
-        setLink(worktreePath: string, link: TaskLink | null): Promise<void>;
+        /**
+         * Saves or removes (null) the task link of a worktree. A new task or no task also removes the pull request links
+         * that the worktree made for the old task, except with `keepPullRequests`.
+         */
+        setLink(worktreePath: string, link: TaskLink | null, options?: { keepPullRequests?: boolean }): Promise<void>;
+        /** The links between tasks and pull requests. */
+        pullRequestLinks(): Promise<TaskPullRequestState>;
+        /** Adds links between tasks and pull requests. Returns all links. */
+        linkPullRequests(added: TaskPullRequest[]): Promise<TaskPullRequestState>;
+        /** Removes a link by its key. The automatic links do not add it again. Returns all links. */
+        unlinkPullRequest(key: string): Promise<TaskPullRequestState>;
+        /** Tells the page about each change of the links, also from the CLI and the MCP tools. Returns a function that stops it. */
+        onPullRequestLinksChanged(listener: (state: TaskPullRequestState) => void): () => void;
         /** Returns the collection that the user selected last for a connection. */
         selectedCollection(connectionId: string): Promise<string | undefined>;
         setSelectedCollection(connectionId: string, collectionId: string): Promise<void>;
@@ -1229,6 +1242,10 @@ export const IpcChannels = {
     tasksRequest: 'tasks:request',
     tasksLinks: 'tasks:links',
     tasksSetLink: 'tasks:setLink',
+    tasksPullRequestLinks: 'tasks:pullRequestLinks',
+    tasksLinkPullRequests: 'tasks:linkPullRequests',
+    tasksUnlinkPullRequest: 'tasks:unlinkPullRequest',
+    tasksPullRequestLinksChanged: 'tasks:pullRequestLinksChanged',
     tasksChanged: 'tasks:changed',
     tasksSelectedCollection: 'tasks:selectedCollection',
     tasksSetSelectedCollection: 'tasks:setSelectedCollection',

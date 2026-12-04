@@ -88,6 +88,7 @@ const PR_REPO: OpParam = {
     type: 'string',
     description: 'The repository of the pull request: a folder of a ShipWarden project, its name, or "owner/name". Without it, the repository of the worktree.'
 };
+const PR_PARAM: OpParam = { name: 'pr', type: 'string', description: 'The pull request: its web address, or "owner/name#number".' };
 const TASK: OpParam = { name: 'task', type: 'string', description: 'The ID of the task. Without it, the operation uses the task of the worktree.' };
 const CONNECTION: OpParam = {
     name: 'connection',
@@ -815,6 +816,57 @@ export const OPS: readonly OpSpec[] = [
         description: 'Shows a task with its status, its description, and its newest comments.',
         kind: 'read',
         params: [TASK, CONNECTION, WORKTREE]
+    },
+    {
+        name: 'task.progress',
+        title: 'Show the progress of a task',
+        description:
+            'Shows the progress of a task on the factory line. The progress has one step for each station: intake, build, pull request, CI, review, merge, and cleanup. Each step is "done", "working", "waiting", "blocked", or "todo". "waiting" means that a person must do something. The steps after the current step are "todo". A step is "automated" when an automation of the factory of the repository does the step. Each linked pull request has its own steps in "pullRequests". The task follows the pull request that is furthest behind. The task must have a worktree or a linked pull request.',
+        kind: 'read',
+        params: [TASK, CONNECTION, WORKTREE]
+    },
+    {
+        name: 'task.pr.list',
+        title: 'List the pull requests of a task',
+        description:
+            'Lists the pull requests that are linked to a task. With "pr", lists the tasks that are linked to the pull request. A task can have many pull requests, and a pull request can have many tasks.',
+        kind: 'read',
+        params: [
+            TASK,
+            CONNECTION,
+            WORKTREE,
+            {
+                name: 'pr',
+                type: 'string',
+                description: 'A pull request: its web address, or "owner/name#number". With it, the operation lists the tasks of this pull request.'
+            }
+        ]
+    },
+    {
+        name: 'task.pr.link',
+        title: 'Link a pull request to a task',
+        description:
+            'Links a pull request to a task. The task view and task.progress then show the progress of the pull request. ShipWarden links the pull request of a worktree to the task of the worktree automatically. Use this operation for a pull request of another worktree or repository.',
+        kind: 'write',
+        params: [
+            TASK,
+            CONNECTION,
+            WORKTREE,
+            {
+                name: 'pr',
+                type: 'string',
+                positional: true,
+                description: 'The pull request: its web address, or "owner/name#number". Without it, the pull request of the worktree branch.'
+            }
+        ]
+    },
+    {
+        name: 'task.pr.unlink',
+        title: 'Remove the link between a pull request and a task',
+        description:
+            'Removes the link between a pull request and a task. ShipWarden then does not link this pull request to this task automatically again. The pull request and the task do not change.',
+        kind: 'confirm',
+        params: [TASK, CONNECTION, WORKTREE, { ...PR_PARAM, required: true, positional: true }]
     },
     {
         name: 'task.create',

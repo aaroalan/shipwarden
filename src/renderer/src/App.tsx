@@ -122,7 +122,7 @@ import { dictationStore } from './dictation/dictation-store';
 import { useStoredFlag } from './app/use-stored-flag';
 import { useTerminalColors } from './app/use-terminal-colors';
 import { useWorkspaceTabs } from './app/use-workspace-tabs';
-import { useTaskLinks } from './app/task-links';
+import { useAutoPullRequestLinks, useTaskLinks } from './app/task-links';
 import { NavigationContext, type Navigator } from './app/navigation';
 import { RelatedLinks } from './components/RelatedLinks';
 import { useWorktreeActions, type NewWorktreeTarget } from './app/use-worktree-actions';
@@ -599,6 +599,8 @@ export function App() {
 
     // The plans execute their steps while the app is open. The runner gets the state of the app here.
     const { plans, loaded: plansLoaded } = usePlans();
+    // Links the pull requests of the worktrees and the plan steps to their tasks.
+    useAutoPullRequestLinks(links, worktreesByRepo, project.summaries, plans);
     // The main process changes the coordinator runs. Each change comes here and patches the cache.
     useEffect(() => listenForPlanChanges(), []);
     planRunner.setContext({
@@ -1252,6 +1254,7 @@ export function App() {
                                             keep: worktreeActions.keepCompareRun,
                                             onOpenWorktree: path => void worktreeActions.showAnyWorktree(path).catch(err => setError(errorText(err)))
                                         }}
+                                        progress={{ sessions, worktreesByRepo }}
                                         repoLabel={repoLabel}
                                         onOpenWorktree={path => void worktreeActions.showAnyWorktree(path).catch(err => setError(errorText(err)))}
                                     />

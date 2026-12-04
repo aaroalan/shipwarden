@@ -43,7 +43,7 @@ one command.
 | Factories | `factory list`, `factory get <factory>`, `factory create <name> --repo <repo>`, `factory update <factory>`, `factory remove <factory>`, `factory map [factory]` |
 | Blueprints | `blueprint list`, `blueprint get <blueprint>`, `blueprint apply [blueprint] [--json <json>] [--factory <factory>]`, `blueprint export [name] [--factory <factory>]` |
 | Pull requests | `pr list`, `pr get [number]`, `pr checks [number]`, `pr stack [number]`, `pr review [number] --event <approve\|request-changes\|comment>`, `pr merge [number]`, `pr update [number]`, `pr reply [number] --comment <id> --body <text>` |
-| Tasks | `task connections`, `task list`, `task get`, `task create <title>`, `task update`, `task status <status>`, `task comment <body>` |
+| Tasks | `task connections`, `task list`, `task get`, `task progress`, `task pr list`, `task pr link [pr]`, `task pr unlink <pr>`, `task create <title>`, `task update`, `task status <status>`, `task comment <body>` |
 | Other | `skill [install [--dir <folder>]]` |
 
 Examples:

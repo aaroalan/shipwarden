@@ -37,7 +37,7 @@ import { cachedExternalEditor, openInEditorLabel, openInExternalEditor } from '.
 import { taskManagerKeys } from '../components/task-managers-cache';
 import { listPatch, taskQueryKeys, type CachedDetail } from '../components/tasks/task-view-logic';
 import { patchCachedTask } from '../components/tasks/use-task-list';
-import { linkWorktreeToTask, recordTaskStart, saveTaskLink, taskLinkOf } from './task-links';
+import { linkWorktreeToTask, linkMergedPullRequest, recordTaskStart, saveTaskLink, taskLinkOf } from './task-links';
 import { taskBranchName } from './task-branch';
 import { CreationInBackground, worktreeProgress } from './worktree-progress';
 import {
@@ -518,7 +518,13 @@ export function useWorktreeActions(options: Options) {
         (options.openFiles[worktree.path] ?? []).forEach(path => documents.close(worktree.path, path));
         editorPositions.forget(worktree.path);
         options.setExtraTabs(map => withoutKey(map, worktree.path));
-        if (links[worktree.path]) await saveTaskLink(queryClient, worktree.path, null);
+        const link = links[worktree.path];
+        if (link) {
+            // The link of the merged pull request keeps the progress of the task. A failure must not stop the removal.
+            await linkMergedPullRequest(queryClient, repoPath, worktree, link).catch(() => undefined);
+            // The worktree is gone, but its work on the task stays real, so the pull request links stay.
+            await saveTaskLink(queryClient, worktree.path, null, { keepPullRequests: true });
+        }
         options.setOpenFiles(map => withoutKey(map, worktree.path));
         if (appSettings.worktreeNames?.[worktree.path]) await setWorktreeName(worktree.path, undefined);
         if (appSettings.hiddenWorktrees?.[worktree.path]) await setWorktreeHidden(worktree.path, undefined);

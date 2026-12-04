@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import { IpcChannels } from '@shared/api';
+import type { TaskPullRequest } from '@shared/task-pull-requests';
 import type { ConnectionChange, TaskLink } from '@shared/tasks';
 import type { Services } from '../services';
 
@@ -24,5 +25,10 @@ export function registerTaskIpc({ tasks }: Pick<Services, 'tasks'>): void {
     );
     ipcMain.handle(IpcChannels.tasksSelectedConnection, () => tasks.selectedConnection());
     ipcMain.handle(IpcChannels.tasksSetSelectedConnection, (_event, connectionId: string) => tasks.setSelectedConnection(String(connectionId)));
-    ipcMain.handle(IpcChannels.tasksSetLink, (_event, worktreePath: string, link: TaskLink | null) => tasks.setLink(worktreePath, link));
+    ipcMain.handle(IpcChannels.tasksSetLink, (_event, worktreePath: string, link: TaskLink | null, options?: { keepPullRequests?: boolean }) =>
+        tasks.setLink(worktreePath, link, { keepPullRequests: options?.keepPullRequests === true })
+    );
+    ipcMain.handle(IpcChannels.tasksPullRequestLinks, () => tasks.pullRequestLinkState());
+    ipcMain.handle(IpcChannels.tasksLinkPullRequests, (_event, added: TaskPullRequest[]) => tasks.linkPullRequests(Array.isArray(added) ? added : []));
+    ipcMain.handle(IpcChannels.tasksUnlinkPullRequest, (_event, key: string) => tasks.unlinkPullRequest(String(key)));
 }

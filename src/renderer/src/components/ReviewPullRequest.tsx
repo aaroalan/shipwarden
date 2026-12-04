@@ -56,6 +56,7 @@ import { moveTabFocus } from '../tablist';
 import { PullRepoDialog } from './PullRepoDialog';
 import { AddToGroupDialog } from './AddToGroupDialog';
 import { AddToPlanDialog } from './AddToPlanDialog';
+import { LinkTask } from './tasks/LinkTask';
 import { RelatedLinks } from './RelatedLinks';
 import { AutomationButtons } from '../automations/AutomationButtons';
 import { useTaskLinks } from '../app/task-links';
@@ -262,6 +263,7 @@ export function ReviewPullRequest({
     const branchWorktree = useBranchWorktree(clone, pr?.headRefName);
     const taskLinks = useTaskLinks();
     const [automationError, setAutomationError] = useState<string>();
+    const [linkError, setLinkError] = useState<string>();
     const [pullOpen, setPullOpen] = useState(false);
     const [groupOpen, setGroupOpen] = useState(false);
     const [planOpen, setPlanOpen] = useState(false);
@@ -595,6 +597,7 @@ export function ReviewPullRequest({
                         </h2>
                         {titleError && <ErrorBanner onClose={() => setTitleError(undefined)}>{titleError}</ErrorBanner>}
                         {automationError && <ErrorBanner onClose={() => setAutomationError(undefined)}>{automationError}</ErrorBanner>}
+                        {linkError && <ErrorBanner onClose={() => setLinkError(undefined)}>{linkError}</ErrorBanner>}
                     </div>
                     <div className="review-pr-actions">
                         <SplitButton
@@ -605,6 +608,12 @@ export function ReviewPullRequest({
                             items={menuItems}
                             menuTitle="More actions for this pull request"
                             size="lg"
+                        />
+                        <LinkTask
+                            pullRequest={{ repo, number: pr.number, url: pr.url, title: pr.title, headRefName: pr.headRefName }}
+                            localRepo={clone ?? undefined}
+                            size="lg"
+                            onError={setLinkError}
                         />
                         <RelatedLinks
                             anchor={{ worktreePath: branchWorktree?.path, pullRequest: { repo, number: pr.number } }}
