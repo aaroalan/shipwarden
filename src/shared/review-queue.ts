@@ -361,17 +361,6 @@ export function matchesFilters(pr: Pick<OpenPullRequest, 'author' | 'assignees' 
     );
 }
 
-/** The size class of a diff: a small, a medium and a large change. */
-export type DiffSize = 'small' | 'medium' | 'large';
-
-/** Returns the size class and the bar fill (0 to 1) of a diff. The fill uses a log scale up to 2000 changed lines. */
-export function diffSize(additions: number, deletions: number): { size: DiffSize; fill: number } {
-    const lines = additions + deletions;
-    const size: DiffSize = lines < 300 ? 'small' : lines < 1000 ? 'medium' : 'large';
-    const fill = lines <= 0 ? 0 : Math.min(1, Math.log10(lines + 1) / Math.log10(2001));
-    return { size, fill };
-}
-
 /** The age class of a waiting pull request: no color, a warning after 5 days, and an alert after 14 days. */
 export function ageLevel(iso: string, now = Date.now()): 'fresh' | 'old' | 'stale' {
     const days = (now - Date.parse(iso)) / 86_400_000;

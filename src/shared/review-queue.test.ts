@@ -3,7 +3,6 @@ import {
     checkLevel,
     checkSummary,
     commitsAfter,
-    diffSize,
     lastActivityOf,
     matchesAuthors,
     matchesFilters,
@@ -219,14 +218,6 @@ describe('matchesSearch', () => {
         expect(matchesSearch(item, 'eng-12023')).toBe(true);
         expect(matchesSearch(item, 'presto dedupe')).toBe(true);
         expect(matchesSearch(item, 'dedupe missing')).toBe(false);
-    });
-});
-
-describe('diffSize', () => {
-    it('gives the size class and a fill between 0 and 1', () => {
-        expect(diffSize(0, 0)).toEqual({ size: 'small', fill: 0 });
-        expect(diffSize(400, 0).size).toBe('medium');
-        expect(diffSize(5000, 0)).toEqual({ size: 'large', fill: 1 });
     });
 });
 
