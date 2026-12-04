@@ -663,7 +663,7 @@ export const OPS: readonly OpSpec[] = [
                 name: 'repo',
                 type: 'strings',
                 description:
-                    'A repository: its folder or its folder name. With "factory", the repository goes into the factory. Without "factory", the pull request and agent automations act only on these repositories (without it: all repositories that are in no factory).'
+                    'A repository: its folder or its folder name. With "factory", the repository goes into the factory. Without "factory", the pull request and agent automations act only on these repositories, also when a repository is in a factory. Without "repo", they act on all repositories. An event automation on all repositories skips the repositories that are in a factory until you set "binding.includeFactoryRepos" to true with automation.save.'
             },
             { name: 'careful', type: 'boolean', description: 'True: each run of each new automation waits for the approval of the user.' },
             { name: 'only', type: 'strings', description: 'An automation of the blueprint to use: its ID or its name. Without it, all automations.' },

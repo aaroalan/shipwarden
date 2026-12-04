@@ -106,8 +106,12 @@ The rules:
   its factories.
 - A pull request or agent automation in a factory acts only on the repositories of its factories. It does not use its
   own repositories.
-- A pull request or agent automation in no factory skips the repositories that are in a factory. So the factory alone
-  decides what occurs in its repositories.
+- A pull request or agent automation in no factory acts on its own repositories, also on a repository in a factory.
+  For example, a button or a "CI failed" automation for the repository api still works when api is in a factory.
+- A pull request or agent automation in no factory has the check box **Also run on repositories in a factory** (for a
+  button: **Also show on repositories in a factory**). In the file, it is `binding.includeFactoryRepos`. A button and
+  an automation with selected repositories start with it. An event automation on all repositories starts without it,
+  so that it does not do the work of a factory a second time.
 - A task, schedule, or plan usage automation keeps its own repository. A factory only shows it on its map.
 
 The factories are in `~/.shipwarden/automations/.factories.json`. The file has repository folders, so it is local to

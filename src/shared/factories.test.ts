@@ -47,11 +47,38 @@ describe('scopedAutomations', () => {
         expect(['/r/a', '/r/c', '/r/x', '/r/z'].map(repo => automationMatches(shared, ciEvent(repo)))).toEqual([true, true, false, false]);
     });
 
-    it('keeps an automation without a factory out of the repositories of the factories', () => {
+    it('keeps an event automation on all repositories out of the repositories of the factories', () => {
         const [loose] = scopedAutomations([automation({})], factories);
         expect(['/r/a', '/r/b', '/r/z'].map(repo => automationMatches(loose, ciEvent(repo)))).toEqual([false, false, true]);
-        const [bound] = scopedAutomations([automation({ binding: { repos: ['/r/a'] } })], factories);
-        expect(bound.status).toBe('off');
+    });
+
+    it('lets an automation without a factory act on its own repositories, also in a factory', () => {
+        const [bound] = scopedAutomations([automation({ binding: { repos: ['/r/a', '/r/z'] } })], factories);
+        expect(bound.status).toBe('on');
+        expect(['/r/a', '/r/b', '/r/z'].map(repo => automationMatches(bound, ciEvent(repo)))).toEqual([true, false, true]);
+    });
+
+    it('lets the user include or skip the repositories of the factories', () => {
+        const event = automation({ binding: { includeFactoryRepos: true } });
+        const [included] = scopedAutomations([event], factories);
+        expect(['/r/a', '/r/b', '/r/z'].map(repo => automationMatches(included, ciEvent(repo)))).toEqual([true, true, true]);
+        const [skipped] = scopedAutomations([automation({ binding: { repos: ['/r/a', '/r/z'], includeFactoryRepos: false } })], factories);
+        expect(['/r/a', '/r/z'].map(repo => automationMatches(skipped, ciEvent(repo)))).toEqual([false, true]);
+        const [off] = scopedAutomations([automation({ binding: { repos: ['/r/a'], includeFactoryRepos: false } })], factories);
+        expect(off.status).toBe('off');
+        const button = automation({ trigger: { type: 'manual', entity: 'worktree' }, binding: { includeFactoryRepos: false } });
+        const scoped = scopedAutomations([button], factories);
+        expect(manualAutomationsFor(scoped, 'worktree', { repoPath: '/r/a' })).toHaveLength(0);
+        expect(manualAutomationsFor(scoped, 'worktree', { repoPath: '/r/z' })).toHaveLength(1);
+    });
+
+    it('shows a button without a factory on the repositories of the factories', () => {
+        const all = automation({ trigger: { type: 'manual', entity: 'worktree' } });
+        const own = automation({ id: 'own', trigger: { type: 'manual', entity: 'pullRequest' }, binding: { repos: ['/r/a'] } });
+        const scoped = scopedAutomations([all, own], factories);
+        expect(manualAutomationsFor(scoped, 'worktree', { repoPath: '/r/a' })).toHaveLength(1);
+        expect(manualAutomationsFor(scoped, 'pullRequest', { repoPath: '/r/a' })).toHaveLength(1);
+        expect(manualAutomationsFor(scoped, 'pullRequest', { repoPath: '/r/b' })).toHaveLength(0);
     });
 
     it('turns off an automation whose factories have no repository, and keeps the other triggers', () => {
