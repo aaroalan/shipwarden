@@ -59,6 +59,8 @@ The CLI has the same actions as the ShipWarden window. Run `shipwarden help` for
 | `shipwarden pr list` / `pr get [n]` / `pr checks [n]` / `pr stack [n]` | Reads the pull requests of a repository, and the stack of a pull request |
 | `shipwarden pr review [n] --event approve` / `pr merge [n] [--method squash]` / `pr update [n]` | Reviews, merges, or changes a pull request |
 | `shipwarden task get` / `task status <status>` / `task comment <body>` / `task update` | Reads or changes the task of the worktree, or any task with `--task <id>` |
+| `shipwarden task progress` | Shows where the task is on the factory line: build, pull request, CI, review, merge, and cleanup. Each linked pull request has its own steps |
+| `shipwarden task pr link [pr]` / `task pr unlink <pr>` / `task pr list` | Links a pull request of another worktree or repository to the task. The pull request of the worktree links automatically |
 | `shipwarden task list` / `task create <title>` / `task connections` | Lists or creates tasks in a task manager |
 
 - A plan is an ID or a title. A step is an ID, a number (1 is the first step), or a title.

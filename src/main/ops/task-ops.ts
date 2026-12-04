@@ -1,6 +1,21 @@
-import type { ConnectionInfo, Task, TaskCollection, TaskComment, TaskSource, TaskStatus } from '@shared/tasks';
+import { ciStateOf, type CiState } from '@shared/agent-overview';
+import { worktreeAgentState } from '@shared/agents';
+import { latestChecks, summarizeChecks, type PullRequest, type RepoRef, type RepoTarget } from '@shared/github';
+import { parsePullRequestLink } from '@shared/pr-groups';
+import { factoryLine, progressText, taskProgress, type LaneFacts } from '@shared/task-progress';
+import { linkKey, missingLinks, pullRequestsOfTask, statsLinks, tasksOfPullRequest, type TaskPullRequestState } from '@shared/task-pull-requests';
+import {
+    linkMatchesTask,
+    taskLinkOf,
+    type ConnectionInfo,
+    type Task,
+    type TaskCollection,
+    type TaskComment,
+    type TaskSource,
+    type TaskStatus
+} from '@shared/tasks';
 import { CliError } from '../cli/cli-server';
-import { clip, MAX_COMMENTS, matchStatus, taskSummary } from '../mcp/tools';
+import { clip, MAX_COMMENTS, matchStatus, taskSummary, type McpWorktree } from '../mcp/tools';
 import type { OpCall, OpHandler } from './ops-runner';
 
 /** The most tasks that task.list returns. */
@@ -45,6 +60,76 @@ async function collectionOf(call: OpCall, connectionId: string): Promise<string>
     const collection = call.text('collection') ?? (await call.service.tasks.selectedCollection(connectionId));
     if (!collection) throw new CliError('badRequest', 'Give the collection. Use task.connections with "collections" to get the IDs.');
     return collection;
+}
+
+/** True when the two references are the same pull request. The names of repositories are not case sensitive. */
+function sameRef(a: { repo: RepoRef; number: number }, b: { repo: RepoRef; number: number }): boolean {
+    return a.number === b.number && `${a.repo.owner}/${a.repo.name}`.toLowerCase() === `${b.repo.owner}/${b.repo.name}`.toLowerCase();
+}
+
+/** Reads the "pr" value: a web address, or "owner/name#number". */
+function pullRequestRefOf(text: string): { repo: RepoRef; number: number } {
+    const ref = parsePullRequestLink(text);
+    if (!ref) {
+        throw new CliError(
+            'badRequest',
+            `"${text}" is not a pull request. Give the web address of the pull request, or "owner/name#number", for example "acme/api#12".`
+        );
+    }
+    return ref;
+}
+
+/**
+ * The pull request of task.pr.link: the "pr" value, or the pull request of the worktree branch. It loads, so a wrong
+ * number fails before the approval.
+ */
+async function pullRequestToLink(call: OpCall): Promise<{ ref: { repo: RepoRef; number: number }; pr: PullRequest; worktree?: McpWorktree }> {
+    const wanted = call.text('pr');
+    if (!wanted) {
+        const worktree = await call.target();
+        const pr = (await call.service.pullRequests.branchStatus(worktree.path).catch(() => null))?.pullRequest;
+        const ref = pr ? parsePullRequestLink(pr.url) : undefined;
+        if (!pr || !ref) {
+            throw new CliError('notFound', `The branch of "${worktree.name}" has no pull request. Give the pull request with "pr".`);
+        }
+        return { ref, pr, worktree };
+    }
+    const ref = pullRequestRefOf(wanted);
+    const pr = await call.service.pullRequests.get(ref.repo, ref.number).catch(() => undefined);
+    if (!pr) throw new CliError('notFound', `ShipWarden cannot load ${ref.repo.owner}/${ref.repo.name}#${ref.number}. Check the repository and the number.`);
+    const worktree = (await call.worktrees()).find(item => item.pullRequest?.url === pr.url);
+    return { ref, pr, worktree };
+}
+
+/**
+ * The links, with the links of the task from the agent stats log for work before the links existed (see
+ * `statsLinks`). The task view adds the same links when the task opens. A link that the user removed does not come
+ * back.
+ */
+async function linkStateWithStats(call: OpCall, task: Task, connectionId: string, source: TaskSource): Promise<TaskPullRequestState> {
+    const state = await call.service.tasks.pullRequestLinks();
+    const events = await call.service.tasks.statsEvents().catch(() => []);
+    const added = missingLinks(state, statsLinks(events, task, taskLinkFor(task, connectionId, source)));
+    return added.length > 0 ? call.service.tasks.linkPullRequests(added) : state;
+}
+
+/** The task link of a task, for a new link to a pull request. */
+function taskLinkFor(task: Task, connectionId: string, source: TaskSource) {
+    return taskLinkOf(task, connectionId, source.pluginId);
+}
+
+/**
+ * The CI state of an open pull request. The worktree list has it when the page loaded the branch summaries. Else the
+ * checks of the head commit load.
+ */
+async function ciOf(call: OpCall, target: RepoTarget, known: string | null | undefined, sha: string): Promise<CiState | undefined> {
+    const state = ciStateOf(known);
+    if (state) return state;
+    const checks = await call.service.pullRequests.checks(target, sha).catch(() => undefined);
+    if (!checks) return undefined;
+    // A check that ran again counts only with its newest run, as in the Checks panel.
+    const summary = summarizeChecks(latestChecks(checks));
+    return summary === 'none' ? 'none' : summary === 'failure' ? 'failed' : summary === 'pending' ? 'running' : 'passed';
 }
 
 function request<T>(call: OpCall, connectionId: string, method: string, params: unknown): Promise<T> {
@@ -203,6 +288,142 @@ export const TASK_OPS: Record<string, OpHandler> = {
                 body: comment.body
             }))
         };
+    },
+
+    async 'task.progress'(call) {
+        const { connectionId, taskId, source } = await taskRefOf(call);
+        const task = await request<Task>(call, connectionId, 'tasks/get', { id: taskId });
+        const title = task.key ? `${task.key}: ${task.title}` : task.title;
+        const path = Object.entries(await call.service.tasks.links()).find(([, link]) => linkMatchesTask(link, connectionId, task))?.[0];
+        const links = pullRequestsOfTask(await linkStateWithStats(call, task, connectionId, source), connectionId, task);
+        if (!path && links.length === 0) {
+            throw new CliError(
+                'notFound',
+                `The task "${task.title}" has no worktree and no pull request. Start the task in a worktree, or link a pull request with task.pr.link. Then ask again.`
+            );
+        }
+        const worktree = path ? (await call.worktrees()).find(item => item.path === path) : undefined;
+        const sessions = path ? (await call.service.sessions()).filter(session => session.worktreePath === path) : [];
+        const own = path ? ((await call.service.pullRequests.branchStatus(path).catch(() => null))?.pullRequest ?? null) : null;
+        const ownRef = own ? parsePullRequestLink(own.url) : undefined;
+        // The pull request of the worktree comes first. Its link can be missing for a short time after it opens.
+        const refs: { repo: RepoRef; number: number; url: string }[] = [];
+        if (own && ownRef) refs.push({ repo: ownRef.repo, number: own.number, url: own.url });
+        for (const link of links) {
+            if (!refs.some(item => sameRef(item, link.pullRequest))) refs.push(link.pullRequest);
+        }
+        const lanes = await Promise.all(
+            refs.map(async (ref): Promise<LaneFacts> => {
+                const label = `${ref.repo.name}#${ref.number}`;
+                const isOwn = !!own && !!ownRef && sameRef(ref, ownRef);
+                const pr = isOwn ? own : await call.service.pullRequests.get(ref.repo, ref.number).catch(() => undefined);
+                if (!pr) return { label, url: ref.url };
+                const target = isOwn && path ? path : ref.repo;
+                const known = isOwn ? worktree?.pullRequest?.checks : undefined;
+                return {
+                    label,
+                    url: pr.url,
+                    pullRequest: {
+                        state: pr.state,
+                        isDraft: pr.isDraft,
+                        mergeable: pr.mergeable,
+                        reviewDecision: pr.reviewDecision,
+                        autoMerge: !!pr.autoMerge
+                    },
+                    ci: pr.state === 'OPEN' ? await ciOf(call, target, known, pr.headRefOid) : undefined
+                };
+            })
+        );
+        const list = await call.service.automations.list();
+        const line = factoryLine(worktree?.repo ?? links.find(link => link.repo)?.repo, list.factories, list.automations, await call.repos());
+        const progress = taskProgress({
+            hasWorktree: !!path,
+            agentState: worktreeAgentState(sessions.map(session => session.agentState)),
+            worktreeHasPullRequest: !!own,
+            lanes,
+            taskClosed: task.status.category === 'done' || task.status.category === 'canceled',
+            automated: line.automated
+        });
+        return {
+            message: `${title}${line.factory ? ` (factory "${line.factory.name}")` : ''}\n${progressText(progress)}`,
+            task: taskSummary(task),
+            ...(path ? { worktree: path } : {}),
+            ...(line.factory ? { factory: { id: line.factory.id, name: line.factory.name } } : {}),
+            state: progress.state,
+            ...(progress.current ? { current: progress.current } : {}),
+            summary: progress.summary,
+            steps: progress.steps,
+            pullRequests: progress.lanes.map(lane => ({
+                label: lane.label,
+                ...(lane.url ? { url: lane.url } : {}),
+                state: lane.state,
+                ...(lane.current ? { current: lane.current } : {}),
+                summary: lane.summary
+            }))
+        };
+    },
+
+    async 'task.pr.list'(call) {
+        const state = await call.service.tasks.pullRequestLinks();
+        const wanted = call.text('pr');
+        if (wanted) {
+            const ref = pullRequestRefOf(wanted);
+            const tasks = tasksOfPullRequest(state, ref);
+            const message = tasks.length
+                ? tasks.map(link => `${link.task.key ? `${link.task.key}: ` : ''}${link.task.title}  [${link.source}]`).join('\n')
+                : `No task has a link to ${ref.repo.owner}/${ref.repo.name}#${ref.number}.`;
+            return { message, tasks: tasks.map(link => ({ ...link.task, source: link.source })) };
+        }
+        const { connectionId, taskId, source } = await taskRefOf(call);
+        const task = await request<Task>(call, connectionId, 'tasks/get', { id: taskId });
+        const prs = pullRequestsOfTask(await linkStateWithStats(call, task, connectionId, source), connectionId, task);
+        const message = prs.length
+            ? prs.map(link => `${link.pullRequest.url}${link.pullRequest.title ? `  ${link.pullRequest.title}` : ''}  [${link.source}]`).join('\n')
+            : `The task "${task.title}" has no linked pull requests.`;
+        return { message, pullRequests: prs.map(link => ({ ...link.pullRequest, source: link.source })) };
+    },
+
+    async 'task.pr.link'(call) {
+        const { connectionId, taskId, source } = await taskRefOf(call);
+        const task = await request<Task>(call, connectionId, 'tasks/get', { id: taskId });
+        const { ref, pr, worktree } = await pullRequestToLink(call);
+        const key = linkKey({ connectionId, pluginId: source.pluginId, taskId: task.id }, ref);
+        const state = await call.service.tasks.pullRequestLinks();
+        const name = `${ref.repo.owner}/${ref.repo.name}#${ref.number}`;
+        const taskName = task.key ? `${task.key}: ${task.title}` : task.title;
+        if (state.links[key]) return { message: `${name} is already linked to ${taskName}.`, key };
+        await call.approve(`Link the pull request ${name} to the task "${clip(taskName, 80)}"`);
+        await call.service.tasks.linkPullRequests([
+            {
+                task: taskLinkFor(task, connectionId, source),
+                pullRequest: { repo: ref.repo, number: ref.number, url: pr.url, ...(pr.title ? { title: pr.title } : {}) },
+                ...(worktree ? { repo: worktree.repo } : {}),
+                ...(pr.headRefName ? { branch: pr.headRefName } : {}),
+                source: call.context.source === 'agent' ? 'agent' : 'manual',
+                createdAt: call.service.now?.() ?? Date.now()
+            }
+        ]);
+        return { message: `Linked ${name} to ${taskName}.`, key };
+    },
+
+    async 'task.pr.unlink'(call) {
+        const { connectionId, taskId } = await taskRefOf(call);
+        const task = await request<Task>(call, connectionId, 'tasks/get', { id: taskId });
+        const ref = pullRequestRefOf(call.text('pr') ?? '');
+        const state = await call.service.tasks.pullRequestLinks();
+        const link = pullRequestsOfTask(state, connectionId, task).find(item => sameRef(item.pullRequest, ref));
+        const taskName = task.key ? `${task.key}: ${task.title}` : task.title;
+        if (!link) {
+            const names = pullRequestsOfTask(state, connectionId, task).map(item => item.pullRequest.url);
+            throw new CliError(
+                'notFound',
+                `The task "${taskName}" has no link to ${ref.repo.owner}/${ref.repo.name}#${ref.number}. ${names.length ? `Its pull requests are: ${names.join(', ')}.` : 'It has no linked pull requests.'}`
+            );
+        }
+        const name = `${ref.repo.owner}/${ref.repo.name}#${ref.number}`;
+        await call.approve(`Remove the link between the pull request ${name} and the task "${clip(taskName, 80)}"`);
+        await call.service.tasks.unlinkPullRequest(linkKey(link.task, link.pullRequest));
+        return { message: `Removed the link between ${name} and ${taskName}. ShipWarden does not add it again automatically.` };
     },
 
     async 'task.create'(call) {

@@ -117,6 +117,55 @@ describe('TaskHost', () => {
         await fs.rm(dir, { recursive: true, force: true });
     });
 
+    it('keeps the links between tasks and pull requests in a file and tells about each change', async () => {
+        const changes: number[] = [];
+        const options = {
+            ...hostOptions(),
+            pullRequestLinksFile: path.join(dir, 'task-pull-requests.json'),
+            onPullRequestLinksChanged: (state: { links: Record<string, unknown> }) => void changes.push(Object.keys(state.links).length)
+        };
+        const linkHost = new TaskHost(options);
+        const link = {
+            task: { connectionId: 'c1', pluginId: 'test-tracker', taskId: 't1', title: 'Login' },
+            pullRequest: { repo: { owner: 'o', name: 'app' }, number: 7, url: 'https://github.com/o/app/pull/7' },
+            source: 'worktree' as const,
+            createdAt: 1
+        };
+        await linkHost.linkPullRequests([link]);
+        await linkHost.linkPullRequests([link]);
+        expect(changes).toEqual([1]);
+        const state = await new TaskHost(options).pullRequestLinkState();
+        expect(Object.values(state.links)).toEqual([link]);
+        await linkHost.unlinkPullRequest(Object.keys(state.links)[0]);
+        // The user removed the link, so the automatic link does not come back.
+        expect(Object.keys((await linkHost.linkPullRequests([link])).links)).toEqual([]);
+        expect(changes).toEqual([1, 0]);
+    });
+
+    it('removes the pull request links of a worktree when the worktree loses its task, except for a removal', async () => {
+        const options = { ...hostOptions(), pullRequestLinksFile: path.join(dir, 'task-pull-requests.json') };
+        const linkHost = new TaskHost(options);
+        const task = { connectionId: 'c1', pluginId: 'test-tracker', taskId: 't1', title: 'Login' };
+        const fromWorktree = (number: number, source: 'worktree' | 'manual') => ({
+            task,
+            pullRequest: { repo: { owner: 'o', name: 'app' }, number, url: `https://github.com/o/app/pull/${number}` },
+            worktree: '/w/login',
+            source,
+            createdAt: number
+        });
+        await linkHost.setLink('/w/login', task);
+        await linkHost.linkPullRequests([fromWorktree(7, 'worktree'), fromWorktree(8, 'manual')]);
+        // A removal keeps the links.
+        await linkHost.setLink('/w/login', null, { keepPullRequests: true });
+        expect(Object.keys((await linkHost.pullRequestLinkState()).links)).toHaveLength(2);
+        // A link to another task removes the automatic link of the old task. The manual link stays.
+        await linkHost.setLink('/w/login', task);
+        await linkHost.setLink('/w/login', { ...task, taskId: 't2' });
+        const state = await linkHost.pullRequestLinkState();
+        expect(Object.values(state.links).map(link => link.pullRequest.number)).toEqual([8]);
+        expect(state.removed).toEqual([]);
+    });
+
     it('finds the plugins and reports missing required settings of a connection', async () => {
         expect((await discoverPlugins([{ path: path.join(dir, 'plugins'), builtIn: true }])).map(plugin => plugin.manifest.id)).toEqual(['test-tracker']);
         expect((await host.plugins()).map(plugin => [plugin.id, plugin.scopeLabel])).toEqual([['test-tracker', 'workspace']]);

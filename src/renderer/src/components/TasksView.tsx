@@ -28,6 +28,7 @@ import { TaskBoardColumns } from './tasks/TaskBoard';
 import { TaskDetails } from './tasks/TaskDetails';
 import { TaskDialog } from './tasks/TaskDialog';
 import type { CompareProps } from './compare/CompareRuns';
+import type { ProgressSources } from './tasks/TaskProgress';
 import { InlineTip } from './Tips';
 import { Button, SkeletonRows } from './ui';
 
@@ -59,6 +60,8 @@ interface Props {
     createOnOpen?: boolean;
     /** The agent comparisons: "Compare agents" and the compare list of a task. */
     compare?: CompareProps;
+    /** The data for the progress of a task with a worktree. */
+    progress?: ProgressSources;
 }
 
 /** The tasks of the project's task managers, one collection at a time, with a dialog for the details of the selected task. */
@@ -75,7 +78,8 @@ export function TasksView({
     route,
     onRoute,
     createOnOpen,
-    compare
+    compare,
+    progress
 }: Props) {
     const selectedId = route.query?.task;
     const [query, setQuery] = useState('');
@@ -208,6 +212,7 @@ export function TasksView({
             tasks={tasks ?? NO_TASKS}
             onOpenTask={setSelectedId}
             compare={compare}
+            progress={progress}
         />
     );
 

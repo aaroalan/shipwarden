@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { GitBranch, GitCompareArrows, Link2, ListPlus, Play, Unlink } from 'lucide-react';
 import type { Task, TaskSource } from '@shared/tasks';
 import { AutomationButtons } from '../../automations/AutomationButtons';
 import { Button, Combobox } from '../ui';
 import { targetRepo as pickTargetRepo, type RepoGroup } from './task-view-logic';
 import { CompareAgentsDialog } from '../compare/CompareAgentsDialog';
+import { LinkPullRequest } from './LinkPullRequest';
 import { RelatedLinks } from '../RelatedLinks';
 import type { CompareProps } from '../compare/CompareRuns';
 import { openItemOfTask, queuePosition } from '@shared/task-queue';
@@ -61,6 +62,7 @@ export function TaskActions({
     const [chosenRepo, setChosenRepo] = useState<string>();
     const targetRepo = pickTargetRepo(repoGroups, chosenRepo);
     const repoCount = repoGroups.reduce((count, group) => count + group.repos.length, 0);
+    const allRepos = useMemo(() => [...new Set(repoGroups.flatMap(group => group.repos))], [repoGroups]);
     const noRepoText = repoCount === 0 ? 'Add a repository to the project first' : 'Select a repository first';
     // Without a repository, a click on a start button opens the repository menu. The choice then runs the button.
     const [pending, setPending] = useState<PendingAction>();
@@ -166,6 +168,15 @@ export function TaskActions({
                     </Button>
                 </>
             )}
+            <LinkPullRequest
+                task={task}
+                connectionId={source.connectionId}
+                pluginId={source.pluginId}
+                repos={allRepos}
+                repoLabel={repoLabel}
+                disabled={busy}
+                act={act}
+            />
             {source.actions.map(action => (
                 <Button key={action.id} disabled={busy} onClick={() => runAction(action.id, action.confirm)}>
                     {action.label}

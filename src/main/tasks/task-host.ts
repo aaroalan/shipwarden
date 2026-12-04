@@ -16,6 +16,16 @@ import {
 } from '@shared/tasks';
 import { discoverPlugins, SUPPORTED_PROTOCOL_VERSION, type DiscoveredPlugin } from './plugin-registry';
 import { JsonStore } from './json-store';
+import {
+    EMPTY_LINKS,
+    normalizeLinks,
+    withLinks,
+    withoutLink,
+    withoutLinks,
+    worktreeLinkKeys,
+    type TaskPullRequest,
+    type TaskPullRequestState
+} from '@shared/task-pull-requests';
 
 /** The settings store that the host needs. PluginSettings implements it. The key is the connection ID. */
 export interface SettingsProvider {
@@ -40,6 +50,10 @@ export interface TaskHostOptions {
     legacySourcesFile: string;
     /** The file that keeps the task of each worktree. */
     linksFile: string;
+    /** The file that keeps the links between tasks and pull requests (see `src/shared/task-pull-requests.ts`). */
+    pullRequestLinksFile?: string;
+    /** Called after a change of the links between tasks and pull requests, with all links. */
+    onPullRequestLinksChanged?(state: TaskPullRequestState): void;
     /** The file that keeps the selected collection of each connection. */
     collectionsFile: string;
     /** The file that keeps the selected connection of the Tasks view. */
@@ -82,6 +96,9 @@ export class TaskHost {
     private readonly config: JsonStore<Partial<TaskConfig>>;
     private migrated: Promise<void> | undefined;
     private readonly links: JsonStore<Record<string, TaskLink>>;
+    /** The links between tasks and pull requests. Without a file, the links stay in memory. */
+    private readonly pullRequestLinks: JsonStore<TaskPullRequestState> | undefined;
+    private linksInMemory: TaskPullRequestState = EMPTY_LINKS;
     /** The selected collection of each connection, by connection ID. */
     private readonly collections: JsonStore<Record<string, string>>;
     /** The selected connection of the Tasks view, at SELECTED_CONNECTION_KEY. */
@@ -90,6 +107,7 @@ export class TaskHost {
     constructor(private readonly options: TaskHostOptions) {
         this.config = new JsonStore(options.configFile, () => ({}));
         this.links = new JsonStore(options.linksFile, () => ({}));
+        this.pullRequestLinks = options.pullRequestLinksFile ? new JsonStore(options.pullRequestLinksFile, () => EMPTY_LINKS) : undefined;
         this.collections = new JsonStore(options.collectionsFile, () => ({}));
         this.selectedConnections = new JsonStore(options.selectedConnectionsFile, () => ({}));
     }
@@ -208,7 +226,17 @@ export class TaskHost {
         return this.links.get();
     }
 
-    async setLink(worktreePath: string, link: TaskLink | null): Promise<void> {
+    /**
+     * Saves or removes (null) the task link of a worktree. When the worktree loses its task, or gets another task, the
+     * pull request links that the worktree made for the old task go away too (see `worktreeLinkKeys`). With
+     * `keepPullRequests`, they stay. The removal of a worktree uses it, because the work on the task stays real.
+     */
+    async setLink(worktreePath: string, link: TaskLink | null, options: { keepPullRequests?: boolean } = {}): Promise<void> {
+        const old = (await this.links.get())[worktreePath];
+        const changesTask = !!old && (!link || (link.connectionId ?? link.pluginId) !== (old.connectionId ?? old.pluginId) || link.taskId !== old.taskId);
+        if (changesTask && !options.keepPullRequests) {
+            await this.changeLinks(state => withoutLinks(state, worktreeLinkKeys(state, worktreePath, old)));
+        }
         await this.links.update(all => {
             const next = { ...all };
             if (link) {
@@ -218,6 +246,38 @@ export class TaskHost {
             }
             return next;
         });
+    }
+
+    /** The links between tasks and pull requests. */
+    async pullRequestLinkState(): Promise<TaskPullRequestState> {
+        return normalizeLinks(this.pullRequestLinks ? await this.pullRequestLinks.get() : this.linksInMemory);
+    }
+
+    /**
+     * Adds links between tasks and pull requests (see `withLinks`). Returns all links. Tells the page when something
+     * changed, so it can patch its cache.
+     */
+    async linkPullRequests(added: readonly TaskPullRequest[]): Promise<TaskPullRequestState> {
+        return this.changeLinks(state => withLinks(state, added));
+    }
+
+    /** Removes a link by its key. The automatic links do not add it again. Returns all links. */
+    async unlinkPullRequest(key: string): Promise<TaskPullRequestState> {
+        return this.changeLinks(state => withoutLink(state, key));
+    }
+
+    private async changeLinks(change: (state: TaskPullRequestState) => TaskPullRequestState): Promise<TaskPullRequestState> {
+        const before = await this.pullRequestLinkState();
+        const after = change(before);
+        if (after === before) return before;
+        if (this.pullRequestLinks) {
+            await this.pullRequestLinks.update(stored => change(normalizeLinks(stored)));
+        } else {
+            this.linksInMemory = after;
+        }
+        const state = await this.pullRequestLinkState();
+        this.options.onPullRequestLinksChanged?.(state);
+        return state;
     }
 
     /** Returns the collection that the user selected last for a connection, in any project. */

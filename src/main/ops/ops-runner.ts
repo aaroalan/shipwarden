@@ -1,6 +1,8 @@
 import { basename } from 'path';
 import type { Automation, AutomationList } from '@shared/automations';
 import type { Factory } from '@shared/factories';
+import type { StatsEvent } from '@shared/stats';
+import type { TaskPullRequest, TaskPullRequestState } from '@shared/task-pull-requests';
 import type { CliPageRequest, CliPageResult, CliResult } from '@shared/cli';
 import type {
     BranchStatus,
@@ -63,6 +65,14 @@ export interface OpsTasks {
     source(connectionId: string): Promise<TaskSource>;
     request<T>(connectionId: string, method: string, params: unknown): Promise<T>;
     links(): Promise<Record<string, TaskLink>>;
+    /** The links between tasks and pull requests. */
+    pullRequestLinks(): Promise<TaskPullRequestState>;
+    /** Adds links between tasks and pull requests. The page gets the change. Returns all links. */
+    linkPullRequests(added: TaskPullRequest[]): Promise<TaskPullRequestState>;
+    /** Removes a link by its key. The page gets the change. Returns all links. */
+    unlinkPullRequest(key: string): Promise<TaskPullRequestState>;
+    /** The events of the agent stats log. They give the pull requests of the work before the links existed. */
+    statsEvents(): Promise<StatsEvent[]>;
     selectedConnection(): Promise<string | undefined>;
     selectedCollection(connectionId: string): Promise<string | undefined>;
     /** Tells the page that a task changed, so it can patch its cached copies. */

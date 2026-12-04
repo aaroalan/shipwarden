@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { Automation } from '@shared/automations';
 import { checkFactories, type Factory } from '@shared/factories';
+import { EMPTY_LINKS, withLinks, withoutLink, type TaskPullRequest, type TaskPullRequestState } from '@shared/task-pull-requests';
 import type { CliPageRequest } from '@shared/cli';
 import type { PullRequest } from '@shared/github';
 import type { AgentPullRequestChange } from '@shared/mcp';
 import { OPS } from '@shared/ops';
 import { newPlan, newStep, type Plan } from '@shared/plans';
 import type { PrGroup } from '@shared/pr-groups';
-import type { Task, TaskStatus } from '@shared/tasks';
+import type { StatsEvent } from '@shared/stats';
+import type { Task, TaskLink, TaskStatus } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
 import type { ApprovalRequest } from '../mcp/approvals';
 import type { McpWorktree } from '../mcp/tools';
@@ -63,6 +65,14 @@ interface SetupOptions {
     /** The answers of the automation agent, in order. */
     answers?: string[];
     groups?: PrGroup[];
+    /** The pull request of the branch of /w/app/login. */
+    branchPullRequest?: Partial<PullRequest>;
+    /** The task links by worktree path. */
+    links?: Record<string, TaskLink>;
+    /** The links between tasks and pull requests. */
+    pullRequestLinks?: TaskPullRequest[];
+    /** The events of the agent stats log. */
+    statsEvents?: StatsEvent[];
 }
 
 function group(change: Partial<PrGroup> = {}): PrGroup {
@@ -105,6 +115,7 @@ function setup(options: SetupOptions = {}) {
     const prompts: string[] = [];
     const answers = [...(options.answers ?? [])];
     let time = 1000;
+    let linkState: TaskPullRequestState = withLinks(EMPTY_LINKS, options.pullRequestLinks ?? []);
     const service: OpsService = {
         version: '1.2.3',
         pid: 42,
@@ -149,7 +160,7 @@ function setup(options: SetupOptions = {}) {
             connections: async () => [{ id: 'c1', name: 'ClickUp' }]
         },
         pullRequests: {
-            branchStatus: async worktree => (worktree === '/w/app/login' ? ({ pullRequest: { number: 7 } } as never) : null),
+            branchStatus: async worktree => (worktree === '/w/app/login' ? ({ pullRequest: { number: 7, ...options.branchPullRequest } } as never) : null),
             repoOf: async () => ({ owner: 'o', name: 'app' }),
             list: async () => [],
             get: async (target, number) => {
@@ -178,7 +189,17 @@ function setup(options: SetupOptions = {}) {
                 if (method === 'tasks/update') return { ...task, status: status('In review') } as T;
                 return task as T;
             },
-            links: async () => ({ '/w/app/login': { connectionId: 'c1', pluginId: 'clickup', taskId: 't1', key: 'ENG-1', title: 'Login' } }),
+            pullRequestLinks: async () => linkState,
+            statsEvents: async () => options.statsEvents ?? [],
+            linkPullRequests: async added => {
+                linkState = withLinks(linkState, added);
+                return linkState;
+            },
+            unlinkPullRequest: async key => {
+                linkState = withoutLink(linkState, key);
+                return linkState;
+            },
+            links: async () => options.links ?? { '/w/app/login': { connectionId: 'c1', pluginId: 'clickup', taskId: 't1', key: 'ENG-1', title: 'Login' } },
             selectedConnection: async () => 'c1',
             selectedCollection: async () => 'list1',
             changed: () => undefined
@@ -760,6 +781,79 @@ describe('the task operations', () => {
         await run('task.comment', { body: 'Done', task: 't9', connection: 'ClickUp' }, '/tmp');
         expect(approvals[0]).toMatchObject({ tool: 'task.comment', worktree: '/Users/me' });
         expect(taskRequests.at(-1)).toEqual({ method: 'comments/create', params: { taskId: 't9', body: 'Done' } });
+    });
+
+    it('shows the progress of the task of the worktree', async () => {
+        const { run } = setup({
+            branchPullRequest: {
+                state: 'OPEN',
+                isDraft: false,
+                mergeable: 'MERGEABLE',
+                reviewDecision: 'REVIEW_REQUIRED',
+                headRefOid: 'abc',
+                url: 'https://github.com/o/app/pull/7'
+            },
+            factories: [{ id: 'line-a', name: 'Line A', repos: ['/r/app'] }],
+            automations: [automation({ binding: { factories: ['line-a'] } })]
+        });
+        const result = await run('task.progress');
+        expect(result).toMatchObject({ worktree: '/w/app/login', factory: { name: 'Line A' }, current: 'review', state: 'waiting' });
+        expect(result.message).toContain('The pull request is waiting for a review.');
+        expect(result.message).toContain('[x] CI (automated)');
+    });
+
+    it('shows a lane for each linked pull request, also after the worktree is gone', async () => {
+        const link = (number: number): TaskPullRequest => ({
+            task: { connectionId: 'c1', pluginId: 'clickup', taskId: 't1', title: 'Login' },
+            pullRequest: { repo: { owner: 'o', name: number === 7 ? 'app' : 'api' }, number, url: `https://github.com/o/x/pull/${number}` },
+            source: 'manual',
+            createdAt: number
+        });
+        const { run } = setup({ links: {}, pullRequestLinks: [link(7), link(3)] });
+        const result = await run('task.progress', { task: 't1', connection: 'ClickUp' }, '/tmp');
+        expect(result).toMatchObject({ current: 'merge', state: 'waiting' });
+        // The oldest link comes first.
+        expect(result.pullRequests).toEqual([
+            expect.objectContaining({ label: 'api#3', current: 'merge' }),
+            expect.objectContaining({ label: 'app#7', current: 'merge' })
+        ]);
+        expect(result.message).toContain('api#3');
+    });
+
+    it('links, lists, and unlinks a pull request of a task', async () => {
+        const { run, approvals } = setup();
+        expect((await run('task.pr.link', { pr: 'o/app#7' })).message).toBe('Linked o/app#7 to ENG-1: Login.');
+        expect(approvals.at(-1)).toMatchObject({ tool: 'task.pr.link' });
+        expect((await run('task.pr.link', { pr: 'o/app#7' })).message).toBe('o/app#7 is already linked to ENG-1: Login.');
+        expect((await run('task.pr.list')).message).toContain('https://github.com/o/app/pull/7');
+        expect((await run('task.pr.list', { pr: 'https://github.com/o/app/pull/7' })).message).toContain('ENG-1: Login  [manual]');
+        await expect(run('task.pr.unlink', { pr: 'o/app#8' })).rejects.toThrow('Its pull requests are: https://github.com/o/app/pull/7.');
+        expect((await run('task.pr.unlink', { pr: 'o/app#7' })).message).toContain('does not add it again');
+        expect((await run('task.pr.list')).message).toBe('The task "Login" has no linked pull requests.');
+    });
+
+    it('finds the pull requests of older work in the stats log', async () => {
+        const { run } = setup({
+            links: {},
+            statsEvents: [
+                { v: 1, at: 1, type: 'start', worktree: '/w/old', task: 'ENG-1 Login' },
+                { v: 1, at: 2, type: 'merge', worktree: '/w/old', number: 7, url: 'https://github.com/o/app/pull/7' }
+            ]
+        });
+        const result = await run('task.progress', { task: 't1', connection: 'ClickUp' }, '/tmp');
+        expect(result.pullRequests).toEqual([expect.objectContaining({ label: 'app#7', url: 'https://github.com/o/app/pull/7' })]);
+        expect((await run('task.pr.list', { task: 't1', connection: 'ClickUp' }, '/tmp')).message).toContain('[worktree]');
+    });
+
+    it('refuses a pull request value that it cannot read', async () => {
+        const { run, approvals } = setup();
+        await expect(run('task.pr.link', { pr: 'seven' })).rejects.toThrow('"owner/name#number"');
+        expect(approvals).toEqual([]);
+    });
+
+    it('tells how to give a task a worktree', async () => {
+        const { run } = setup({ links: {} });
+        await expect(run('task.progress', { task: 't9', connection: 'ClickUp' }, '/tmp')).rejects.toThrow('has no worktree and no pull request');
     });
 
     it('creates a task in the selected collection', async () => {

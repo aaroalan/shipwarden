@@ -1265,6 +1265,53 @@ so that the mobile app and a CLI can use the same plugins.
   removes a worktree with uncommitted changes, untracked files or a lock. Then it deletes the branch with
   `git branch -D` and asks no second question. The changes and the unmerged commits are lost, so the dialog says so.
 
+#### Task and pull request links
+
+- A task can have many pull requests, and a pull request can have many tasks. `src/shared/task-pull-requests.ts` has
+  the model. The main process keeps the links in `task-pull-requests.json` (the newest 5000) and sends each change to
+  the page (`tasks:pullRequestLinksChanged`). The page puts the change in its cache and does not load the links again.
+- A link does not need a worktree. It stays after ShipWarden removes the worktree.
+- Sources of the links:
+  - worktree: `useAutoPullRequestLinks` (in App) links the pull request of each worktree branch to the task of the
+    worktree. The pull request comes from the branch summaries of the sidebar or from the cached state of the
+    worktree, so a pull request from `gh pr create` in a terminal also gets a link. The hook sends no request to the
+    code host.
+  - plan: the same hook links the plan steps that have a task and a pull request.
+  - manual: "Link pull request" in the task view (a search of the open pull requests of the projects, or a pasted
+    address), "Link task" in the header of a pull request in the Review view (the tasks of the worktrees, and the open
+    tasks of the collection that the Tasks view showed last), and `task.pr.link`.
+  - stats log: work from before the links existed. `statsLinks` joins a "start" line of the agent stats log (the
+    worktree and the task as "KEY title") with the "ci" and "merge" lines of the same worktree. A line counts only
+    until the next start in the same folder. The text of a task does not give its connection, so the match runs when
+    ShipWarden knows the task: when the task opens (`useStatsBackfill`), and in `task.progress` and `task.pr.list`. The
+    log keeps 90 days.
+  - agent: the MCP tool task_pr_link.
+- The removal of a worktree also removes its task link. `forgetWorktree` first calls `linkMergedPullRequest`. It links
+  a merged pull request that the page did not see open. A merged pull request of the branch name counts only when its
+  head is the head of the worktree.
+- An unlink puts the key in `removed`, so the automatic links do not add it again. A manual link of the same pair
+  removes the key from `removed`.
+- A "worktree" link keeps its worktree. When the user unlinks the worktree from its task, or links it to another task,
+  `TaskHost.setLink` removes these links of the old task, without a mark in `removed`. The watcher then links the pull
+  request to the new task. The removal of a worktree, and the move of a task to another worktree, keep the links
+  (`keepPullRequests`), because the work on the task stays real.
+- `RelatedLinks` lists all linked pull requests of a task and all linked tasks of a pull request.
+
+#### Task progress
+
+- The task details show a Progress card for a task with a worktree or a linked pull request: one node for each
+  station of the factory line (Intake, Build, Pull request, CI, Review, Merge, and Cleanup). `taskProgress`
+  (`src/shared/task-progress.ts`) gives the steps. `task.progress` (CLI and MCP) uses the same function.
+- Each pull request has a lane with the steps Pull request, CI, Review, and Merge. The track of the task follows the
+  lane that is furthest behind. On a tie, the worse state wins. A closed pull request does not hold the task back when
+  another pull request is open or merged. While the worktree branch has no pull request and its agent works, the task
+  stays on Build.
+- The steps before the current step are done, and the steps after it are "todo". A robot marks each step where an
+  automation of the repository's factory is on.
+- The pull request of the worktree uses the cached worktree state. A linked pull request uses the query of the Review
+  view. The CI state comes from the cached branch summaries. Else the checks of the head commit load, with the cache
+  key of the Checks panel.
+
 #### Start status
 
 - Each connection can have a start status (`TaskConnection.startStatus`, Settings › Task managers), for example

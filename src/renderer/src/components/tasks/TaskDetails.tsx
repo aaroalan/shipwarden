@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ExternalLink, Trash2 } from 'lucide-react';
 import type { Task, TaskSource } from '@shared/tasks';
 import { timeAgo } from '../../util';
@@ -13,6 +14,7 @@ import { DescriptionCard, TaskTitle } from './TaskBody';
 import { TaskComments } from './TaskComments';
 import type { useTaskDetail } from './use-task-detail';
 import { CompareRuns, type CompareProps } from '../compare/CompareRuns';
+import { TaskProgress, type ProgressSources } from './TaskProgress';
 
 interface Props {
     source: TaskSource;
@@ -36,6 +38,8 @@ interface Props {
     onOpenTask(id: string): void;
     /** The agent comparisons. Without it, the details do not show them. */
     compare?: CompareProps;
+    /** The data for the progress of a task with a worktree. Without it, the details do not show the progress. */
+    progress?: ProgressSources;
 }
 
 /** The details of the selected task. The board and the list show them in a large dialog. */
@@ -53,10 +57,13 @@ export function TaskDetails({
     findTask,
     tasks,
     onOpenTask,
-    compare
+    compare,
+    progress
 }: Props) {
     const { detail, statuses, busy, detailError, editing, setEditing } = state;
     const editable = detail ? editableParts(detail, source.capabilities) : {};
+    const worktree = detail ? worktreeFor(detail) : undefined;
+    const knownRepos = useMemo(() => repoGroups.flatMap(group => group.repos), [repoGroups]);
     // ⇧⌘C copies the link of the task.
     usePageLink(detail?.url, 'task');
     return (
@@ -91,7 +98,7 @@ export function TaskDetails({
                         task={detail}
                         source={source}
                         busy={busy}
-                        worktree={worktreeFor(detail)}
+                        worktree={worktree}
                         repoGroups={repoGroups}
                         repoLabel={repoLabel}
                         onOpenWorktree={onOpenWorktree}
@@ -133,6 +140,22 @@ export function TaskDetails({
                         </div>
 
                         <div className="task-detail-main">
+                            {progress && (
+                                <TaskProgress
+                                    key={`${detail.id}:${worktree ?? ''}`}
+                                    task={detail}
+                                    connectionId={source.connectionId}
+                                    pluginId={source.pluginId}
+                                    worktreePath={worktree}
+                                    sources={progress}
+                                    knownRepos={knownRepos}
+                                    onError={message =>
+                                        state.act(async () => {
+                                            throw new Error(message);
+                                        })
+                                    }
+                                />
+                            )}
                             {compare && <CompareRuns compare={compare} connectionId={source.connectionId} taskId={detail.id} />}
                             <DescriptionCard
                                 description={detail.description}

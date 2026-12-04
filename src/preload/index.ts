@@ -13,6 +13,7 @@ import type { HelpAction } from '@shared/onboarding';
 import type { AgentPullRequestChange, McpApprovals, McpWatch } from '@shared/mcp';
 import type { CliPageRequest } from '@shared/cli';
 import type { Task } from '@shared/tasks';
+import type { TaskPullRequestState } from '@shared/task-pull-requests';
 import type { Plan } from '@shared/plans';
 import type { CreateWorktreeProgress } from '@shared/worktrees';
 import type { PinState } from '@shared/pinned-sessions';
@@ -388,7 +389,11 @@ const api: ShipWardenApi = {
         source: connectionId => ipcRenderer.invoke(IpcChannels.tasksSource, connectionId),
         request: (connectionId, method, params) => ipcRenderer.invoke(IpcChannels.tasksRequest, connectionId, method, params),
         links: () => ipcRenderer.invoke(IpcChannels.tasksLinks),
-        setLink: (worktreePath, link) => ipcRenderer.invoke(IpcChannels.tasksSetLink, worktreePath, link),
+        setLink: (worktreePath, link, options) => ipcRenderer.invoke(IpcChannels.tasksSetLink, worktreePath, link, options),
+        pullRequestLinks: () => ipcRenderer.invoke(IpcChannels.tasksPullRequestLinks),
+        linkPullRequests: added => ipcRenderer.invoke(IpcChannels.tasksLinkPullRequests, added),
+        unlinkPullRequest: key => ipcRenderer.invoke(IpcChannels.tasksUnlinkPullRequest, key),
+        onPullRequestLinksChanged: listener => subscribe<[TaskPullRequestState]>(IpcChannels.tasksPullRequestLinksChanged, listener),
         selectedCollection: connectionId => ipcRenderer.invoke(IpcChannels.tasksSelectedCollection, connectionId),
         setSelectedCollection: (connectionId, collectionId) => ipcRenderer.invoke(IpcChannels.tasksSetSelectedCollection, connectionId, collectionId),
         selectedConnection: () => ipcRenderer.invoke(IpcChannels.tasksSelectedConnection),
