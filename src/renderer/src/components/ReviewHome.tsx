@@ -321,7 +321,7 @@ export function ReviewHome({ queue, focusRepo, onSelect, onStartQueue, onOpenSet
                             ) : (
                                 <div className="review-card">
                                     {shownGroups.map(group => (
-                                        <button key={group.id} className="review-group-row" data-nav-item onClick={() => onOpenGroup(group.id)}>
+                                        <button key={group.id} className="review-home-group-row" data-nav-item onClick={() => onOpenGroup(group.id)}>
                                             <span className="review-group-name">{group.name}</span>
                                             <span className="review-group-count">{pluralize(group.pullRequests.length, 'PR')}</span>
                                             <span className="review-group-repos">{groupRepos(group)}</span>
