@@ -48,6 +48,41 @@ function waitForQuietOutput(sessionId: string, timeout = AGENT_START_TIMEOUT_MS)
     });
 }
 
+/** The longest time that ShipWarden waits for the first state of a new agent after its output is quiet. */
+const AGENT_STATE_TIMEOUT_MS = 10_000;
+
+/** Waits until the agent hooks reported a state of a session. Returns false when no state comes in `timeout`. */
+function waitForAgentState(sessionId: string, timeout: number): Promise<boolean> {
+    const reported = () => agentStateStore.getSnapshot().has(sessionId);
+    if (reported()) return Promise.resolve(true);
+    return new Promise(resolve => {
+        const finish = (value: boolean) => {
+            clearTimeout(limit);
+            unsubscribe();
+            resolve(value);
+        };
+        const limit = setTimeout(() => finish(false), timeout);
+        const unsubscribe = agentStateStore.subscribe(() => {
+            if (reported()) finish(true);
+        });
+    });
+}
+
+/**
+ * Waits until a new agent is ready for a prompt.
+ * The output of the agent must be quiet. An agent with hooks also reports its first state (the SessionStart hook).
+ * With this state, `submitPrompt` can make sure that the agent got the prompt. When several agents start at the same
+ * time, the hook can come after the output is quiet. Then ShipWarden waits for the hook, and for quiet output again.
+ * An agent without hooks reports no state. For it, the wait ends after `AGENT_STATE_TIMEOUT_MS`.
+ */
+async function waitForAgentStart(sessionId: string): Promise<void> {
+    await waitForQuietOutput(sessionId);
+    if (agentStateStore.getSnapshot().has(sessionId)) return;
+    if (await waitForAgentState(sessionId, AGENT_STATE_TIMEOUT_MS)) {
+        await waitForQuiet(sessionId, AGENT_QUIET_MS, 3000);
+    }
+}
+
 /** The agent must be quiet for this time after a paste. Then it shows the full paste, and Enter submits it. */
 const PASTE_QUIET_MS = 300;
 /** The longest time that ShipWarden waits for the agent to show a paste. A long prompt can need more than a second. */
@@ -283,7 +318,7 @@ export function useAgentActions({ sessions, setSessions, appSettings, selectedPa
         showSession(session);
         onSession?.(session);
         if (!running) {
-            await waitForQuietOutput(session.id);
+            await waitForAgentStart(session.id);
         }
         let asked = false;
         if (
@@ -361,7 +396,7 @@ export function useAgentActions({ sessions, setSessions, appSettings, selectedPa
             });
             setSessions(list => (list.some(item => item.id === created.id) ? list : [...list, created]));
             session = created;
-            await waitForQuietOutput(created.id);
+            await waitForAgentStart(created.id);
         }
         if (!prompt) return session;
         const id = session.id;
