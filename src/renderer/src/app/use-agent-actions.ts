@@ -8,6 +8,7 @@ import { agentForRepo, type AgentDefinition, type AppSettings, type RepoScript }
 import type { TerminalSession } from '@shared/terminal';
 import { setupCommand } from '@shared/worktree-settings';
 import type { CreatedWorktree, Worktree } from '@shared/worktrees';
+import { agentStateStore } from '../terminal/agent-state-store';
 import { terminalPool } from '../terminal/terminal-pool';
 import { withAvailableModel } from './agent-models-query';
 import { bracketedPaste, checkLine, checksPrompt, logPrompt, repoFolderName, showsAgentDialog } from '@shared/agent-text';
@@ -45,6 +46,81 @@ function waitForQuietOutput(sessionId: string, timeout = AGENT_START_TIMEOUT_MS)
             }
         });
     });
+}
+
+/** The agent must be quiet for this time after a paste. Then it shows the full paste, and Enter submits it. */
+const PASTE_QUIET_MS = 300;
+/** The longest time that ShipWarden waits for the agent to show a paste. A long prompt can need more than a second. */
+const PASTE_SHOWN_TIMEOUT_MS = 4000;
+/** The time that ShipWarden waits for the hook that tells that the agent got the prompt. */
+const SUBMIT_CONFIRM_MS = 2500;
+/** The most Enter presses that ShipWarden sends to submit one prompt. */
+const MAX_SUBMIT_PRESSES = 3;
+
+/**
+ * Waits until the output of a session is quiet for `quietMs` after a write. The wait ends also when the session sends
+ * no output at all. `timeout` is the longest wait.
+ */
+function waitForQuiet(sessionId: string, quietMs: number, timeout: number): Promise<void> {
+    return new Promise(resolve => {
+        const finish = () => {
+            clearTimeout(quietTimer);
+            clearTimeout(limit);
+            unsubscribe();
+            resolve();
+        };
+        let quietTimer = setTimeout(finish, quietMs);
+        const limit = setTimeout(finish, timeout);
+        const unsubscribe = api.terminals.onData(id => {
+            if (id === sessionId) {
+                clearTimeout(quietTimer);
+                quietTimer = setTimeout(finish, quietMs);
+            }
+        });
+    });
+}
+
+/**
+ * Waits for the hook that tells that the agent started a turn after the time `after`. Returns false when the hook does
+ * not come in `timeout`.
+ */
+function waitForNewTurn(sessionId: string, after: number, timeout: number): Promise<boolean> {
+    const started = () => {
+        const update = agentStateStore.getSnapshot().get(sessionId);
+        return !!update && update.at >= after && (update.newTurn === true || update.state === 'working');
+    };
+    if (started()) return Promise.resolve(true);
+    return new Promise(resolve => {
+        const finish = (value: boolean) => {
+            clearTimeout(limit);
+            unsubscribe();
+            resolve(value);
+        };
+        const limit = setTimeout(() => finish(false), timeout);
+        const unsubscribe = agentStateStore.subscribe(() => {
+            if (started()) finish(true);
+        });
+    });
+}
+
+/**
+ * Writes a prompt into the agent as a bracketed paste, and submits it with Enter.
+ * A long paste can take more than a second to show in the agent. An Enter before that does not submit the prompt. So
+ * ShipWarden waits until the output of the agent is quiet, and then sends Enter.
+ * An agent with hooks reports each prompt that it gets. When the report does not come, ShipWarden sends Enter again.
+ * An Enter in an empty prompt does nothing, so a late report does no harm.
+ */
+export async function submitPrompt(sessionId: string, prompt: string): Promise<void> {
+    const before = agentStateStore.getSnapshot().get(sessionId);
+    // Only an agent that reported a state has hooks. A busy agent queues the prompt and reports it later.
+    const confirm = !!before && before.state !== 'working';
+    api.terminals.write(sessionId, bracketedPaste(prompt));
+    await waitForQuiet(sessionId, PASTE_QUIET_MS, PASTE_SHOWN_TIMEOUT_MS);
+    for (let press = 0; press < MAX_SUBMIT_PRESSES; press++) {
+        const at = Date.now();
+        api.terminals.write(sessionId, '\r');
+        if (!confirm || (await waitForNewTurn(sessionId, at, SUBMIT_CONFIRM_MS))) return;
+    }
 }
 
 /**
@@ -173,7 +249,7 @@ export function useAgentActions({ sessions, setSessions, appSettings, selectedPa
      * Sends a prompt to an agent of a worktree (default: the selected worktree).
      * Without a target, the prompt goes to the agent that runs in the worktree. Else ShipWarden starts the agent of the repository.
      * A target selects an agent tab, or a new session of an agent definition.
-     * The prompt goes in as a bracketed paste, so that new lines do not submit it early. Then Enter submits it.
+     * The prompt goes in as a bracketed paste, so that new lines do not submit it early. Then Enter submits it (`submitPrompt`).
      * `onSession` gets the session before ShipWarden waits for the agent. Thus a view can show the agent while it starts.
      */
     const sendToAgent = async (
@@ -221,8 +297,7 @@ export function useAgentActions({ sessions, setSessions, appSettings, selectedPa
         }
         // Remove only the question notice. Another notice, for example about the model, stays.
         if (asked) setError(undefined);
-        api.terminals.write(session.id, bracketedPaste(prompt));
-        setTimeout(() => api.terminals.write(session.id, '\r'), 200);
+        await submitPrompt(session.id, prompt);
     };
 
     /** Puts a running agent in a permission mode. Only Claude Code can change its mode while it runs. */
@@ -300,8 +375,7 @@ export function useAgentActions({ sessions, setSessions, appSettings, selectedPa
         if (target.mode && !fresh) {
             await switchMode(session, target.mode);
         }
-        api.terminals.write(id, bracketedPaste(prompt));
-        setTimeout(() => api.terminals.write(id, '\r'), 200);
+        await submitPrompt(id, prompt);
         return session;
     };
 

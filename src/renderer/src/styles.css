@@ -7771,7 +7771,8 @@ button:focus-visible,
 .pr-overview-columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-    gap: 40px;
+    /* The same gap as between the cards of the side column. */
+    gap: 16px;
     align-items: start;
 }
 
@@ -13773,6 +13774,72 @@ button.pr-summary-cell:hover {
 
 .pr-agent-reply > :last-child {
     margin-bottom: 0;
+}
+
+/* The prompt that the agent works on, in one line. */
+.pr-agent-prompt {
+    margin-top: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+}
+
+.pr-agent-prompt-label {
+    color: var(--muted);
+}
+
+/* The steps of the current turn of the agent. The step that runs now has a spinner. */
+.pr-agent-steps {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    margin-top: 6px;
+}
+
+.pr-agent-step-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pr-agent-step-list li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--muted);
+}
+
+.pr-agent-step-list li.current {
+    color: var(--text);
+}
+
+.pr-agent-step-list li.current > svg {
+    flex: none;
+    color: var(--pending);
+}
+
+.pr-agent-step-dot {
+    flex: none;
+    width: 5px;
+    height: 5px;
+    margin-inline: 3px;
+    border-radius: 50%;
+    background: var(--muted);
+    opacity: 0.6;
+}
+
+.pr-agent-step-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* A long answer shows its first lines. "Show all" opens it. */

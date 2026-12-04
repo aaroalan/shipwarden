@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Bot, Check, ClipboardList, FolderGit2, GitMerge, GitPullRequestArrow, GripVertical, Layers, LoaderCircle, Trash2, X } from 'lucide-react';
 import { repoId, type PullRequest, type RepoRef } from '@shared/github';
+import type { AgentState } from '@shared/agents';
 import { formatAgo, pluralize } from '@shared/format';
 import { stackLabels } from '@shared/plan-group-order';
 import {
@@ -68,6 +69,8 @@ interface RowContext {
     projects?: ProjectsState;
     onOpen(repo: RepoRef, number: number, at?: DiffLocation): void;
     onOpenAgent?(session: TerminalSession): void;
+    /** Gets the state of the agent of a pull request, by `prKey`. Undefined when no agent runs in its worktree. */
+    onAgentState?(key: string, state: AgentState | undefined): void;
 }
 
 /**
@@ -82,6 +85,19 @@ export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan
     const run = useGroupRun(groupId);
     const running = run.status === 'running';
     const defaultStrictness = useDefaultReviewStrictness(group?.pullRequests.map(item => item.repo) ?? []);
+    // The rows report the state of their agents. The status line at the top counts them.
+    const [agentStates, setAgentStates] = useState<Readonly<Record<string, AgentState>>>({});
+    const onAgentState = useCallback(
+        (key: string, state: AgentState | undefined) =>
+            setAgentStates(current => {
+                if (current[key] === state) return current;
+                const next = { ...current };
+                if (state) next[key] = state;
+                else delete next[key];
+                return next;
+            }),
+        []
+    );
 
     if (!group) {
         return (
@@ -156,6 +172,7 @@ export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan
                         </div>
                     )}
                     <StackStatus groupId={group.id} />
+                    <AgentsStatus states={agentStates} />
                     {run.status === 'error' && (
                         <div className="agent-review-status error review-group-status" role="alert">
                             <span className="agent-review-error">The group review failed: {run.error}</span>
@@ -166,7 +183,13 @@ export function ReviewGroupPage({ groupId, onBack, onOpenPullRequest, onOpenPlan
                     <div className="flow-layout">
                         <div className="flow-main">
                             <GroupReviewSummary group={group} />
-                            <PullRequestSection group={group} projects={projects} onOpen={onOpenPullRequest} onOpenAgent={onOpenAgent} />
+                            <PullRequestSection
+                                group={group}
+                                projects={projects}
+                                onOpen={onOpenPullRequest}
+                                onOpenAgent={onOpenAgent}
+                                onAgentState={onAgentState}
+                            />
                             <GroupAgentComposer group={group} />
                         </div>
                         <aside className="flow-side">
@@ -261,7 +284,7 @@ function repoParts(group: PrGroup): RepoPart[] {
  * The pull requests of the group: a card for each repository, and the field that adds a pull request. The number of a
  * row is its place in the merge order of the group. Drag a row to change the order.
  */
-function PullRequestSection({ group, projects, onOpen, onOpenAgent }: RowContext) {
+function PullRequestSection({ group, projects, onOpen, onOpenAgent, onAgentState }: RowContext) {
     const { plans } = usePlans();
     const plan = group.planId ? plans.find(item => item.id === group.planId) : undefined;
     // A move changes the order of the plan too. The plan runner keeps the index of the step that runs, so the order
@@ -325,6 +348,7 @@ function PullRequestSection({ group, projects, onOpen, onOpenAgent }: RowContext
                                     projects={projects}
                                     onOpen={onOpen}
                                     onOpenAgent={onOpenAgent}
+                                    onAgentState={onAgentState}
                                 />
                             );
                         })}
@@ -438,7 +462,8 @@ function GroupRow({
     onMoveByKey,
     projects,
     onOpen,
-    onOpenAgent
+    onOpenAgent,
+    onAgentState
 }: GroupRowProps) {
     const query = useQuery(pullRequestQuery(pr.repo, pr.number));
     const data = query.data;
@@ -459,6 +484,7 @@ function GroupRow({
     const openDiff = (comment: GroupReviewComment) =>
         comment.path && onOpen(pr.repo, pr.number, { path: comment.path, line: comment.line, side: comment.side });
     const result = own.length > 0 ? pluralize(own.length, 'comment') : counts || summary ? 'No comments' : undefined;
+    const reportAgent = useCallback((state: AgentState | undefined) => onAgentState?.(key, state), [onAgentState, key]);
 
     return (
         <li className={`review-group-item${dropClass}${open ? ' open' : ''}`}>
@@ -503,7 +529,7 @@ function GroupRow({
                 </span>
             </div>
             <div className="review-group-detail">
-                <PullRequestAgent repo={pr.repo} branch={data?.headRefName} projects={projects} onOpen={onOpenAgent} />
+                <PullRequestAgent repo={pr.repo} branch={data?.headRefName} projects={projects} onOpen={onOpenAgent} onState={reportAgent} />
                 {open && (
                     <div className="review-group-review">
                         {summary && <Markdown className="group-review-pr-summary" text={summary} />}
@@ -600,6 +626,28 @@ function useStackedPlan(group: PrGroup): Plan | undefined {
     const { plans } = usePlans();
     const plan = group.planId ? plans.find(item => item.id === group.planId) : undefined;
     return plan && !plan.noStack ? plan : undefined;
+}
+
+/**
+ * The agents of the group that work or need the user, in one line at the top of the page. The row of each pull request
+ * shows the steps of its agent.
+ */
+function AgentsStatus({ states }: { states: Readonly<Record<string, AgentState>> }) {
+    const values = Object.values(states);
+    const working = values.filter(state => state === 'working' || state === 'starting').length;
+    const waiting = values.filter(state => state === 'waiting').length;
+    if (working === 0 && waiting === 0) return null;
+    const parts = [
+        working > 0 && `${pluralize(working, 'agent')} ${working === 1 ? 'is' : 'are'} working.`,
+        waiting > 0 && `${pluralize(waiting, 'agent')} ${waiting === 1 ? 'needs' : 'need'} your input.`,
+        'Each pull request below shows the steps of its agent.'
+    ].filter(Boolean);
+    return (
+        <div className={`agent-review-status review-group-status${working > 0 ? ' running' : ''}`} role="status">
+            {working > 0 && <LoaderCircle size={13} className="spin" />}
+            <span>{parts.join(' ')}</span>
+        </div>
+    );
 }
 
 /** The progress and the result of the last stack action of the group. */

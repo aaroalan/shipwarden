@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentUpdate } from '@shared/agents';
-import { AgentStateStore } from './agent-state-store';
+import { AgentStateStore, nextActivity } from './agent-state-store';
 
 const working: AgentUpdate = { state: 'working', message: 'Edit src/a.ts', prompt: 'Fix the bug', at: 1000 };
 
@@ -59,5 +59,39 @@ describe('AgentStateStore', () => {
         unsubscribe();
         store.set('b', working);
         expect(listener).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('agent activity', () => {
+    it('adds a step for each new working message, and starts a new list at a new turn', () => {
+        const store = new AgentStateStore();
+        store.set('a', { state: 'working', message: 'Reading your prompt', newTurn: true, at: 1 });
+        store.set('a', { state: 'working', message: 'Editing a.ts', at: 2 });
+        store.set('a', { state: 'working', message: 'Editing a.ts', at: 3 });
+        store.set('a', { state: 'done', message: 'Fixed it.', at: 4 });
+        expect(
+            store
+                .getActivity()
+                .get('a')
+                ?.map(step => step.text)
+        ).toEqual(['Reading your prompt', 'Editing a.ts']);
+
+        store.set('a', { state: 'working', message: 'Reading your prompt', newTurn: true, at: 5 });
+        expect(
+            store
+                .getActivity()
+                .get('a')
+                ?.map(step => step.text)
+        ).toEqual(['Reading your prompt']);
+
+        store.delete('a');
+        expect(store.getActivity().has('a')).toBe(false);
+    });
+
+    it('keeps only the last steps', () => {
+        let steps = nextActivity(undefined, { state: 'working', message: 'step 0', newTurn: true, at: 0 });
+        for (let index = 1; index < 50; index++) steps = nextActivity(steps, { state: 'working', message: `step ${index}`, at: index });
+        expect(steps).toHaveLength(30);
+        expect(steps[steps.length - 1].text).toBe('step 49');
     });
 });

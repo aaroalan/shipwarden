@@ -3,6 +3,26 @@ import type { AgentProgram } from '@shared/agent-programs';
 import type { AgentUpdate } from '@shared/agents';
 import type { TerminalSession } from '@shared/terminal';
 
+/** The most steps that the store keeps for each session. */
+const MAX_ACTIVITY = 30;
+
+/** One step of the work of an agent in its current turn, for example "Editing App.tsx". */
+export interface AgentStep {
+    at: number;
+    text: string;
+}
+
+/**
+ * Returns the steps of the current turn after an update. A new turn starts an empty list. A "working" update with a
+ * new message adds a step. The list keeps only the last `MAX_ACTIVITY` steps.
+ */
+export function nextActivity(steps: readonly AgentStep[] | undefined, update: AgentUpdate): readonly AgentStep[] {
+    const current = update.newTurn ? [] : (steps ?? []);
+    const text = update.state === 'working' ? update.message : undefined;
+    if (!text || current[current.length - 1]?.text === text) return current;
+    return [...current, { at: update.at, text }].slice(-MAX_ACTIVITY);
+}
+
 /**
  * The newest agent state of each terminal session, from the agent hooks.
  * An agent reports its state at each tool call. The state is kept here and not in the state of `App`, so that only
@@ -11,6 +31,7 @@ import type { TerminalSession } from '@shared/terminal';
 export class AgentStateStore {
     private updates: ReadonlyMap<string, AgentUpdate> = new Map();
     private programs: ReadonlyMap<string, AgentProgram | null> = new Map();
+    private activity: ReadonlyMap<string, readonly AgentStep[]> = new Map();
     private readonly listeners = new Set<() => void>();
 
     /** Records the state of a session. An update that changes nothing does not render the views again. */
@@ -27,6 +48,13 @@ export class AgentStateStore {
             current.transcript === update.transcript
         ) {
             return;
+        }
+        const steps = this.activity.get(id);
+        const nextSteps = nextActivity(steps, update);
+        if (nextSteps !== steps) {
+            const activity = new Map(this.activity);
+            activity.set(id, nextSteps);
+            this.activity = activity;
         }
         const next = new Map(this.updates);
         next.set(id, update);
@@ -46,6 +74,11 @@ export class AgentStateStore {
 
     /** Forgets the state of a session that closed. */
     delete(id: string): void {
+        if (this.activity.has(id)) {
+            const next = new Map(this.activity);
+            next.delete(id);
+            this.activity = next;
+        }
         if (this.programs.has(id)) {
             const next = new Map(this.programs);
             next.delete(id);
@@ -68,6 +101,9 @@ export class AgentStateStore {
 
     /** The agent programs of the shell tabs by session ID (null: the agent stopped). The map is new after each change. */
     getPrograms = (): ReadonlyMap<string, AgentProgram | null> => this.programs;
+
+    /** The steps of the current turn of each session, oldest first. The map is new after each change. */
+    getActivity = (): ReadonlyMap<string, readonly AgentStep[]> => this.activity;
 
     private update(next: ReadonlyMap<string, AgentUpdate>): void {
         this.updates = next;
@@ -109,3 +145,11 @@ export function useAgentSessions(sessions: TerminalSession[]): TerminalSession[]
     const programs = useSyncExternalStore(agentStateStore.subscribe, agentStateStore.getPrograms);
     return useMemo(() => withAgentStore(sessions, updates, programs), [sessions, updates, programs]);
 }
+
+/** The steps of the current turn of an agent session, oldest first. Renders again when a step comes. */
+export function useAgentActivity(sessionId: string | undefined): readonly AgentStep[] {
+    const activity = useSyncExternalStore(agentStateStore.subscribe, agentStateStore.getActivity);
+    return (sessionId ? activity.get(sessionId) : undefined) ?? NO_STEPS;
+}
+
+const NO_STEPS: readonly AgentStep[] = [];
