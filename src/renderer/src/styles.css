@@ -2998,21 +2998,9 @@ textarea.review-body {
 }
 
 .worktree-task {
-    max-width: 100%;
     overflow: hidden;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--accent);
-    font: inherit;
-    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
-}
-
-.worktree-task:hover {
-    text-decoration: underline;
 }
 
 /* The task of the selected worktree, in the workspace header. A click opens the task.
