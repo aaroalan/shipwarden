@@ -315,7 +315,6 @@ export function App() {
         },
         setError
     });
-    const { openLinkedTask } = worktreeActions;
 
     /**
      * Shows the settings page on a section, for example "repo:<path>" for the settings of one repository. Each section is
@@ -1217,7 +1216,6 @@ export function App() {
                                     onCreate={worktreeActions.createWorktree}
                                     worktreeNames={appSettings.worktreeNames}
                                     onWorktreeMenu={worktreeActions.worktreeMenu}
-                                    onOpenTask={openLinkedTask}
                                     worktreeSort={appSettings.worktrees.sort}
                                     hiddenWorktrees={appSettings.hiddenWorktrees}
                                     onMoveProject={project.moveProject}

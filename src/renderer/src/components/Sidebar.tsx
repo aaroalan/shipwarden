@@ -179,8 +179,6 @@ interface Props {
     worktreeNames?: Record<string, string>;
     /** The right-click menu of a worktree: open its task, remove it, or remove it and delete its branch. */
     onWorktreeMenu(repo: string, worktree: Worktree): void;
-    /** Opens the task of a worktree in the Tasks view. */
-    onOpenTask(worktreePath: string): void;
     /** The order of the worktrees in each repository, from Settings › Worktrees. */
     worktreeSort: WorktreeSort;
     /** The hidden and snoozed worktrees, by path. */
@@ -514,17 +512,11 @@ function RepoGroup({ repo, collapsed, onToggle, parent, worktrees, hidden, now, 
                         )}
                         {isHidden && hiddenEntry?.until && <span className="worktree-snooze">Snoozed {snoozeText(hiddenEntry.until, now)} · </span>}
                         {link ? (
-                            <button
-                                className="worktree-task"
-                                title={`Open the task: ${link.title}`}
-                                onClick={event => {
-                                    event.stopPropagation();
-                                    parent.onOpenTask(worktree.path);
-                                }}
-                            >
+                            // Text, not a button: a click on the row opens the worktree. The worktree menu, the header, and the palette open the task.
+                            <span className="worktree-task" title={`Task: ${link.title}`}>
                                 {link.key ? `${link.key} · ` : ''}
                                 {link.title}
-                            </button>
+                            </span>
                         ) : named ? (
                             (worktree.branch ?? basename(worktree.path))
                         ) : worktree.noGit ? (

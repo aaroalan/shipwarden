@@ -1254,9 +1254,9 @@ so that the mobile app and a CLI can use the same plugins.
 
 - "Start in worktree" saves a `TaskLink` for the new worktree (`task-links.json`). The task card shows a worktree
   button, and the task details have "Open worktree".
-- The sidebar shows the task under the worktree. A click on it, or on the task chip in the workspace header, opens
-  the Tasks view with the task manager of the task and the task in the details (`openTask`), also when the task is
-  in another collection.
+- The sidebar shows the task under the worktree as text. A click on the row opens the worktree. The task chip in the
+  workspace header, the worktree menu, and the palette open the Tasks view with the task manager of the task and the
+  task in the details (`openTask`), also when the task is in another collection.
 - `linkMatchesTask` matches a link by the task ID, or by the URL for links of older plugin versions.
 - The right-click menu of a worktree (a native menu, `app.contextMenu`) has "Open Task", "Remove Worktree…",
   "Remove Worktree and Delete Branch…" and "Force Remove Worktree and Delete Branch…". The branch delete uses
