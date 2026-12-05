@@ -40,19 +40,24 @@ export class JsonStore<T extends object> {
         const current = this.value as T;
         this.value = change(current) ?? current;
         const snapshot = JSON.stringify(this.value, null, 2);
-        this.writing = this.writing.then(async () => {
-            await fs.mkdir(path.dirname(this.file), { recursive: true });
-            // Write a temporary file, then rename it. The rename is atomic, so a crash during the write does not damage the file.
-            const temp = `${this.file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-            try {
-                await fs.writeFile(temp, snapshot, { mode: 0o600 });
-                await fs.rename(temp, this.file);
-            } catch (error) {
-                await fs.rm(temp, { force: true }).catch(() => undefined);
-                throw error;
-            }
-        });
-        await this.writing;
+        // Start this write also when the write before it failed. Each write holds the full value, so it also saves the
+        // changes of a failed write. Without the catch, one failed write makes all later writes fail with its error.
+        const write = this.writing
+            .catch(() => undefined)
+            .then(async () => {
+                await fs.mkdir(path.dirname(this.file), { recursive: true });
+                // Write a temporary file, then rename it. The rename is atomic, so a crash during the write does not damage the file.
+                const temp = `${this.file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+                try {
+                    await fs.writeFile(temp, snapshot, { mode: 0o600 });
+                    await fs.rename(temp, this.file);
+                } catch (error) {
+                    await fs.rm(temp, { force: true }).catch(() => undefined);
+                    throw error;
+                }
+            });
+        this.writing = write;
+        await write;
         return this.value;
     }
 }
