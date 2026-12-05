@@ -21,4 +21,16 @@ describe('JsonStore', () => {
         expect(await fs.readdir(path.dirname(file))).toEqual(['data.json']);
         expect(await new JsonStore<Record<string, number>>(file, () => ({})).get()).toEqual({ k1: 1, k2: 2, k3: 3 });
     });
+
+    it('writes again after a failed write', async () => {
+        const file = path.join(dir, 'data.json');
+        const store = new JsonStore<Record<string, number>>(file, () => ({}));
+        // A directory with the name of the file makes the rename fail, as a full disk does.
+        await fs.mkdir(file);
+        await fs.writeFile(path.join(file, 'block'), '');
+        await expect(store.update(all => ({ ...all, a: 1 }))).rejects.toThrow();
+        await fs.rm(file, { recursive: true });
+        await store.update(all => ({ ...all, b: 2 }));
+        expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ a: 1, b: 2 });
+    });
 });
