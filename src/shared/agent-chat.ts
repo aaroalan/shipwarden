@@ -6,6 +6,21 @@ import { transcriptAgentOf } from './agents';
 export { promptText } from './agent-chat-claude';
 export type { ChatAgentItem, ChatItem, ChatToolItem, ChatUserItem } from './agent-chat-model';
 
+/**
+ * Returns the text of the "working" line under the chat. `message` is the message of the agent state. The hooks set
+ * it to the description of the newest tool call, and the message stays after the call ends. The chat shows that tool
+ * call as a row already. So the function returns "Working" when a tool row of the current turn has the same text.
+ */
+export function workingText(items: readonly ChatItem[], message: string | undefined): string {
+    if (!message) return 'Working';
+    for (let index = items.length - 1; index >= 0; index--) {
+        const item = items[index];
+        if (item.kind === 'user') break;
+        if (item.kind === 'tool' && item.summary === message) return 'Working';
+    }
+    return message;
+}
+
 /** The transcript formats that the chat can read. Each format has one adapter. */
 export type ChatFormat = 'claude' | 'codex';
 

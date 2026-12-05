@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addTranscriptLines, promptText, type ChatToolItem } from './agent-chat';
+import { addTranscriptLines, type ChatItem, promptText, type ChatToolItem, workingText } from './agent-chat';
 
 const line = (entry: Record<string, unknown>) => JSON.stringify({ timestamp: '2026-11-12T10:00:00.000Z', ...entry });
 
@@ -13,6 +13,18 @@ describe('promptText', () => {
             '/review 12'
         );
         expect(promptText('<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>')).toBe('/clear');
+    });
+
+    it('removes the tags that Claude Code puts around pasted text', () => {
+        expect(promptText('\n\n<pasted_content id="a7ec">\nWork on this task.\n</pasted_content id="a7ec">\n')).toBe('Work on this task.');
+        expect(promptText('Read this:\n<pasted_content id="cd8b">\nThe log\n</pasted_content id="cd8b">')).toBe('Read this:\n\nThe log');
+    });
+
+    it('removes the backslash that Claude Code adds to a pasted-content tag that the user typed', () => {
+        expect(promptText('I see this: <\\pasted_content id="cd8b">')).toBe('I see this: <pasted_content id="cd8b">');
+        expect(promptText('<pasted_content id="a1">\nI see <\\pasted_content> and <\\/pasted_content>\n</pasted_content id="a1">')).toBe(
+            'I see <pasted_content> and </pasted_content>'
+        );
     });
 
     it('hides the messages that Claude Code adds', () => {
@@ -108,5 +120,27 @@ describe('addTranscriptLines', () => {
         expect(items[1]).toMatchObject({ kind: 'user', text: '', images: ['data:image/png;base64,iVBORw0KGgo='] });
         expect(items[2]).toMatchObject({ text: 'Bad' });
         expect(items[2]).not.toHaveProperty('images');
+    });
+});
+
+describe('workingText', () => {
+    const user: ChatItem = { kind: 'user', id: 'u1', text: 'Fix it' };
+    const tool = (summary: string): ChatItem => ({ kind: 'tool', id: summary, name: 'Bash', summary, status: 'ok' });
+
+    it('shows the message of the agent when no tool row has its text', () => {
+        expect(workingText([user], 'Reading your prompt')).toBe('Reading your prompt');
+        expect(workingText([user, tool('Run the tests')], 'Read the log')).toBe('Read the log');
+    });
+
+    it('shows "Working" when a tool row of the current turn has the same text', () => {
+        expect(workingText([user, tool('Run the tests'), tool('Read the log')], 'Run the tests')).toBe('Working');
+    });
+
+    it('ignores the tool rows of an earlier turn', () => {
+        expect(workingText([tool('Run the tests'), user], 'Run the tests')).toBe('Run the tests');
+    });
+
+    it('shows "Working" without a message', () => {
+        expect(workingText([], undefined)).toBe('Working');
     });
 });

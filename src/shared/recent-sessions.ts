@@ -1,3 +1,4 @@
+import { unwrapPastedContent } from './pasted-content';
 import { cleanSessionName } from './pinned-sessions';
 
 /**
@@ -57,7 +58,7 @@ export function promptText(entry: Record<string, unknown>): string | undefined {
                     .map(part => part.text)
                     .join('\n')
               : undefined;
-    const prompt = text(value);
+    const prompt = text(value === undefined ? undefined : unwrapPastedContent(value));
     // Slash commands and their output start with a tag, for example "<command-name>".
     return prompt && !prompt.startsWith('<') ? prompt : undefined;
 }

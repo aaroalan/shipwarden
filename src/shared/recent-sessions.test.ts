@@ -17,6 +17,12 @@ describe('summarizeTranscriptLines', () => {
         expect(summary).toEqual({ cwd: '/w/app', branch: 'fix', entrypoint: 'cli', firstPrompt: 'Fix the login test' });
     });
 
+    it('reads a pasted first prompt without the pasted-content tags', () => {
+        const pasted = '\n\n<pasted_content id="a7ec">\nWork on this task.\n</pasted_content id="a7ec">\n';
+        const summary = summarizeTranscriptLines({}, [line({ type: 'user', message: { content: pasted } })]);
+        expect(summary.firstPrompt).toBe('Work on this task.');
+    });
+
     it('keeps the newest titles', () => {
         const summary = summarizeTranscriptLines({ aiTitle: 'Old' }, [
             line({ type: 'ai-title', aiTitle: 'New title' }),
