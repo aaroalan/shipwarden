@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowUp, CircleAlert, CircleCheck, FileText, LoaderCircle, MessagesSquare, Paperclip, Square, SquareTerminal, X } from 'lucide-react';
-import { CHAT_AGENT_NAMES, type ChatItem, type ChatToolItem, chatFormatOf } from '@shared/agent-chat';
+import { CHAT_AGENT_NAMES, type ChatItem, type ChatToolItem, chatFormatOf, workingText } from '@shared/agent-chat';
 import { isImageOnlyPaste } from '@shared/shortcuts';
 import { insertDictatedText } from '@shared/dictation';
 import { attachmentKindOf, MAX_DOCUMENTS, truncationNote, unsupportedFileText } from '@shared/documents';
@@ -452,7 +452,7 @@ export function ChatView({ session, focused = true }: Props) {
                         {working && (
                             <div className="chat-status" role="status">
                                 <LoaderCircle size={13} strokeWidth={2} className="spin" aria-hidden="true" />
-                                <span>{session.agentMessage ?? 'Working'}…</span>
+                                <span>{workingText(transcript.items, session.agentMessage)}…</span>
                             </div>
                         )}
                     </div>

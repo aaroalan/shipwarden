@@ -1,5 +1,6 @@
 import { describeTool } from './agents';
 import { type ChatBuilder, clip, resultText, timeOf } from './agent-chat-model';
+import { unwrapPastedContent } from './pasted-content';
 
 /** The tags of the messages that Claude Code adds for itself, not for the user. */
 const HIDDEN_TAGS = /^<(local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|bash-stdout|bash-stderr|user-memory-input)>/;
@@ -9,7 +10,7 @@ const HIDDEN_TAGS = /^<(local-command-stdout|local-command-stderr|local-command-
  * A slash command shows as the command and its arguments, for example "/review 12".
  */
 export function promptText(raw: string): string | undefined {
-    const text = raw.trim();
+    const text = unwrapPastedContent(raw).trim();
     if (!text || HIDDEN_TAGS.test(text)) return undefined;
     const command = /<command-name>([\s\S]*?)<\/command-name>/.exec(text);
     if (command) {
