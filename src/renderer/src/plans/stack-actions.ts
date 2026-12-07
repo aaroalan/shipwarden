@@ -12,7 +12,7 @@ import {
     type StackItemState,
     type StackRunResult
 } from '@shared/stack-actions';
-import { confirmDialog } from '../components/ConfirmDialog';
+import { confirmDialog, promptDialog } from '../components/ConfirmDialog';
 import { gitChanged } from '../git/git-store';
 import { mergeBlocker, selectMergeMethod } from '../github/merge-state';
 import { cachedPullRequest, writePullRequest } from '../github/pull-request-cache';
@@ -135,25 +135,31 @@ async function retarget(planId: string, entry: StackEntry, base: string): Promis
 }
 
 /** Asks the user before a stack action. The dialog lists the pull requests in the order of the run. */
-function confirmStack(kind: StackActionKind, entries: readonly StackEntry[]): Promise<boolean> {
-    return confirmDialog(
-        kind === 'rebase'
-            ? {
-                  title: `Rebase ${entries.length === 1 ? 'the branch' : `the ${entries.length} branches`} of the stack?`,
-                  message:
-                      'The agent of each branch rebases it onto its parent, the bottom first. The agent resolves the conflicts, runs the tests, and pushes with --force-with-lease. ShipWarden waits for each agent before the next branch. A branch that is up to date gets no agent. The run stops when an agent does not push.',
-                  detail: stackLines(entries),
-                  confirmLabel: 'Rebase with agents',
-                  danger: true
-              }
-            : {
-                  title: `Merge ${entries.length === 1 ? 'the pull request' : `the ${entries.length} pull requests`} of the stack?`,
-                  message:
-                      'ShipWarden merges the pull requests from the bottom up with the merge method of each repository. After each merge, the next pull request gets the new base. It stops at the first pull request that is not ready, and it does not wait for checks.',
-                  detail: stackLines(entries),
-                  confirmLabel: 'Merge'
-              }
-    );
+/**
+ * Asks the user before "Rebase stack". The user can write more instructions for the agents. Resolves the
+ * instructions (empty when the user wrote none), or undefined when the user cancels.
+ */
+function confirmRebaseStack(entries: readonly StackEntry[]): Promise<string | undefined> {
+    return promptDialog({
+        title: `Rebase ${entries.length === 1 ? 'the branch' : `the ${entries.length} branches`} of the stack?`,
+        message:
+            'The agent of each branch rebases it onto its parent, the bottom first. The agent resolves the conflicts, runs the tests, and pushes with --force-with-lease. ShipWarden waits for each agent before the next branch. A branch that is up to date gets no agent. The run stops when an agent does not push.\n\nEach agent also gets the instructions below. They are optional.',
+        detail: stackLines(entries),
+        placeholder: 'Instructions for the agents, for example how to resolve a conflict',
+        multiline: true,
+        confirmLabel: 'Rebase with agents',
+        danger: true
+    });
+}
+
+function confirmMergeStack(entries: readonly StackEntry[]): Promise<boolean> {
+    return confirmDialog({
+        title: `Merge ${entries.length === 1 ? 'the pull request' : `the ${entries.length} pull requests`} of the stack?`,
+        message:
+            'ShipWarden merges the pull requests from the bottom up with the merge method of each repository. After each merge, the next pull request gets the new base. It stops at the first pull request that is not ready, and it does not wait for checks.',
+        detail: stackLines(entries),
+        confirmLabel: 'Merge'
+    });
 }
 
 /** Starts the run state of a group with each pull request as "waiting". */
@@ -179,7 +185,8 @@ export async function runRebaseStack(groupId: string, planId: string): Promise<v
     if (!plan || running(groupId)) return;
     const entries = planStack(plan);
     if (entries.length === 0) throw new Error('The plan has no open pull requests to rebase.');
-    if (!(await confirmStack('rebase', entries))) return;
+    const instructions = await confirmRebaseStack(entries);
+    if (instructions === undefined) return;
     startRun(groupId, 'rebase');
     planRunner.hold(planId);
     // The children use the head of their parent on the host before the run as their old base.
@@ -196,6 +203,7 @@ export async function runRebaseStack(groupId: string, planId: string): Promise<v
             busyReason: entry => busyReason(plan, entry),
             retarget: (entry, base) => retarget(planId, entry, base),
             headBefore: entry => heads.get(entry.key) || undefined,
+            instructions,
             progress: (key, state) => {
                 progressOf(groupId)(key, state);
                 // A pushed branch has no rebase that waits anymore.
@@ -281,7 +289,7 @@ export async function runMergeStack(groupId: string, planId: string): Promise<vo
     if (!plan || running(groupId)) return;
     const entries = planStack(plan);
     if (entries.length === 0) throw new Error('The plan has no open pull requests to merge.');
-    if (!(await confirmStack('merge', entries))) return;
+    if (!(await confirmMergeStack(entries))) return;
     startRun(groupId, 'merge');
     planRunner.hold(planId);
     const stepOf = (entry: StackEntry): PlanStep => {

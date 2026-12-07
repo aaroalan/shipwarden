@@ -162,6 +162,10 @@ shows the result.
 4. When the agent ends its turn, ShipWarden checks that the branch is rebased and pushed. Then the next branch starts.
 5. A pull request that still targets a merged branch gets the base of the merged pull request.
 
+The dialog of "Rebase stack" has an optional field for more instructions. Each agent gets them at the end of its rebase
+prompt. For example, write "Keep the version of main in package.json" or "Run only the unit tests". Cmd+Enter starts the
+rebase.
+
 The rebase stops at the first problem:
 
 - The agent ended its turn, but the rebase is still in progress, the branch is not rebased, or the branch is not pushed.
