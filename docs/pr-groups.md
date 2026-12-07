@@ -150,20 +150,26 @@ requests and "Stack the steps" is on. The actions are not available while the pl
 dialog with the pull requests in the order of the run. Each row of the list shows the progress, and the top of the page
 shows the result.
 
-"Rebase stack" rebases each branch onto its parent, the bottom first:
+"Rebase stack" gives each branch to the agent of its worktree, the bottom first:
 
-1. The bottom branch moves onto its base branch, for example `main`. Each other branch moves onto the branch of its
-   parent. ShipWarden fetches origin first and uses `git rebase --onto`, so only the commits of the branch move.
-2. ShipWarden pushes each rebased branch with `--force-with-lease`. A branch that is up to date gets no push.
-3. A pull request that still targets a merged branch gets the base of the merged pull request.
+1. ShipWarden fetches origin and checks whether the branch has all commits of its parent. A branch that is up to date
+   gets no agent. When it has a local commit that is not pushed, ShipWarden pushes it with `--force-with-lease`.
+2. Else the agent of the step gets a rebase prompt. Without an agent, a new agent starts. The bottom branch moves onto
+   its base branch, for example `main`. Each other branch moves onto the branch of its parent with
+   `git rebase --onto`, so only the commits of the branch move.
+3. The agent resolves each conflict, runs the build and the tests, fixes the failures that the rebase caused, and pushes
+   with `--force-with-lease`. The row of the pull request shows the steps of the agent.
+4. When the agent ends its turn, ShipWarden checks that the branch is rebased and pushed. Then the next branch starts.
+5. A pull request that still targets a merged branch gets the base of the merged pull request.
 
 The rebase stops at the first problem:
 
-- A conflict. The rebase stays in progress in the worktree of that branch, and the result names the branch. Resolve the
-  conflict in the Changes tab, or select "Send to agent". Then push the branch and select "Rebase stack" again. The
-  branches below it are rebased and pushed. The branches above it do not change.
-- A branch without a worktree on this Mac, a worktree with uncommitted changes, or an agent that is working in the
-  worktree. Nothing changes in that worktree.
+- The agent ended its turn, but the rebase is still in progress, the branch is not rebased, or the branch is not pushed.
+  For example, a test failed, or the agent asked a question. Read the tab of the agent. Then select "Rebase stack"
+  again. The branches below it are rebased and pushed. The branches above it do not change.
+- A branch without a worktree on this Mac, or an agent that is working in the worktree. Nothing changes in that
+  worktree.
+- The usage budget stops new agents.
 
 "Merge stack" merges the pull requests from the bottom up. It uses the review provider of each repository, and the
 merge method of the repository, as the merge button does. For each pull request, ShipWarden:

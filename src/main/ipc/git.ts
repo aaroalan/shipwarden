@@ -46,6 +46,9 @@ export function registerGitIpc({ gitChanges, projectWorktrees, worktrees }: Pick
     ipcMain.handle(IpcChannels.gitRebase, async (_event, worktree: string, onto?: unknown, oldBases?: unknown) =>
         gitChanges.rebase(await known(worktree), optionalString(onto), stringsOf(oldBases).slice(0, 10))
     );
+    ipcMain.handle(IpcChannels.gitRebaseCheck, async (_event, worktree: string, onto: unknown, oldBases?: unknown) =>
+        gitChanges.rebaseCheck(await known(worktree), String(onto), stringsOf(oldBases).slice(0, 10))
+    );
     ipcMain.handle(IpcChannels.gitRebaseContinue, async (_event, worktree: string) => gitChanges.rebaseContinue(await known(worktree)));
     ipcMain.handle(IpcChannels.gitRebaseSkip, async (_event, worktree: string) => gitChanges.rebaseSkip(await known(worktree)));
     ipcMain.handle(IpcChannels.gitRebaseAbort, async (_event, worktree: string) => gitChanges.rebaseAbort(await known(worktree)));

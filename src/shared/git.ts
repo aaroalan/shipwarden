@@ -63,6 +63,19 @@ export type RebaseResult =
       }
     | { status: 'conflict'; state: RebaseState };
 
+/** The rebase that a stacked branch needs, before an agent rebases it. */
+export interface RebaseCheck {
+    /** The branch to rebase onto, for example "origin/main". */
+    target: string;
+    /** The old base for "git rebase --onto <target> <from>". Undefined: a usual rebase onto `target`. */
+    from?: string;
+    /**
+     * False when the branch already has all commits of `target`, and has no commits of an old base that `target` does
+     * not have. Then the rebase changes nothing.
+     */
+    needed: boolean;
+}
+
 /** The git data of a rebase conflict, for the prompt to an agent. */
 export interface RebaseConflictInput {
     /** The branch that the rebase moves. Undefined for a detached HEAD. */

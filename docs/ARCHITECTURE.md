@@ -33,6 +33,7 @@ This document is a draft. We change it when we make decisions.
 | 2026-11-23 | Dictation uses a small Swift helper (`native/dictation`) with `SFSpeechRecognizer`, `requiresOnDeviceRecognition`, and `AVAudioEngine`. The main process reads its JSON lines on stdout and writes `stop` or `cancel` to its stdin. electron-builder builds it with `swiftc` before it packs the app and ships it in `Contents/Resources/native`. The text goes to the chat field, or to the agent terminal as a bracketed paste without Enter. | The Web Speech API of Chromium sends the audio to Google and needs a Google key. A helper process needs no native Node module, and macOS gives its permission requests to the app. Without Enter, the user can check the text before the agent gets it. See `docs/dictation.md`. |
 | 2026-11-25 | A project can have a folder without git. `GitWorktreeService.list` gives one worktree for it: the folder itself, with `noGit`. The page hides the git features for it: new worktrees, the commit graph, the branches, and the right panel tabs other than Files and Processes. The file list walks the folder, and the search uses `git grep --no-index`. Both skip `node_modules`. | One worktree lets the terminals, the agents, the file explorer, and the editor work with no other change. Git cannot read a `.gitignore` file outside a repository, so a fixed list of skipped folders keeps the file list short. When the user runs `git init` in the folder, the next list gives the real worktrees. |
 | 2026-12-01 | Each action of the CLI and the MCP server is an operation: one spec in `src/shared/ops.ts` and one handler in `src/main/ops`. The CLI makes its commands from the specs, and the MCP server makes its tools from them. Each UI action gets an operation in the same change (see `CLAUDE.md`). An operation uses the same code as the UI: shared pure functions, or the page bridge for page state. | The user wants to do each action of the window from a terminal or an agent. One list keeps the CLI and the MCP server equal, and a test keeps the list, the handlers, and the docs equal. The page owns the plan runner and the agent tabs, so the page bridge keeps one code path, and a plan edit does not overwrite a change of the runner. |
+| 2026-12-07 | "Rebase stack" gives each branch to the agent of its step, one at a time, the bottom first. ShipWarden checks the branch before and after the agent with local git, and starts no agent for a branch that is up to date. | The run continues without the user: the agent resolves the conflicts, runs the tests, and pushes. The check after the turn stops the run when the agent did not finish, so the next branch never moves onto a branch that is not pushed. |
 
 ## The old name (Yardmaster)
 
@@ -1479,6 +1480,10 @@ Next:
   as arguments, so the tests use fakes. `renderer/src/plans/stack-actions.ts` gives it `api.git`, the review provider of
   each repository (through `api.github`), and the cache, and keeps the progress of each group. While a stack action
   runs, `planRunner.hold` stops the automatic restack of the plan. `release` then restacks the merged pull requests.
+- "Rebase stack" uses agents. `git.rebaseCheck` fetches origin and tells whether a branch needs a rebase, and gives the
+  old base for `git rebase --onto`. It changes no branch. A branch that needs a rebase gets `stackRebasePrompt` through
+  `planRunner.followUp`. The run waits until the agent ends its turn ("done" after the prompt, or "exited"), at most one
+  hour. Then it checks the branch again with `rebaseCheck` and `git.changes`: no rebase in progress, rebased, and pushed.
 
 #### Azure DevOps (Azure Repos)
 

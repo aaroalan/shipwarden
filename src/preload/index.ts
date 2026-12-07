@@ -64,6 +64,7 @@ const api: ShipWardenApi = {
         rebaseSkip: worktree => ipcRenderer.invoke(IpcChannels.gitRebaseSkip, worktree),
         rebaseAbort: worktree => ipcRenderer.invoke(IpcChannels.gitRebaseAbort, worktree),
         rebaseConflict: worktree => ipcRenderer.invoke(IpcChannels.gitRebaseConflict, worktree),
+        rebaseCheck: (worktree, onto, oldBases) => ipcRenderer.invoke(IpcChannels.gitRebaseCheck, worktree, onto, oldBases),
         pushWithLease: worktree => ipcRenderer.invoke(IpcChannels.gitPushWithLease, worktree)
     },
     updates: {
