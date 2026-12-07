@@ -18,6 +18,7 @@ import {
     type GitChanges,
     hasUncommittedChanges,
     type RebaseConflictInput,
+    type RebaseCheck,
     type RebaseResult,
     type RebaseState
 } from '@shared/git';
@@ -146,6 +147,13 @@ const COMMIT_PATTERN = /^[0-9a-f]{7,64}$/i;
 /** True when `ancestor` is an ancestor of `commit`, or the same commit. */
 async function isAncestor(worktree: string, ancestor: string, commit: string): Promise<boolean> {
     return (await run(worktree, ['merge-base', '--is-ancestor', ancestor, commit], { allowFailure: true })) !== undefined;
+}
+
+/** Refuses a branch name or an old base that git could read as an option or as a different ref. */
+function checkRebaseInput(onto: string | undefined, oldBases: readonly string[]): void {
+    if (onto !== undefined && !/^[\w][\w./-]*$/.test(onto)) throw new Error(`"${onto}" is not a branch name.`);
+    const bad = oldBases.find(commit => !COMMIT_PATTERN.test(commit));
+    if (bad !== undefined) throw new Error(`"${bad}" is not a commit hash.`);
 }
 
 /** The most commits of each side that the data of a rebase conflict gets. */
@@ -673,19 +681,12 @@ export class GitChangesService {
      * regular merge and after a squash merge. Without a usable commit, it is a usual rebase.
      */
     async rebase(worktree: string, onto?: string, oldBases: readonly string[] = []): Promise<RebaseResult> {
-        if (onto !== undefined && !/^[\w][\w./-]*$/.test(onto)) throw new Error(`"${onto}" is not a branch name.`);
-        const bad = oldBases.find(commit => !COMMIT_PATTERN.test(commit));
-        if (bad !== undefined) throw new Error(`"${bad}" is not a commit hash.`);
+        checkRebaseInput(onto, oldBases);
         const before = await this.status(worktree);
         if (before.rebase) throw new Error('A rebase is already in progress. Continue or abort it in the Changes tab.');
         if (!before.branch) throw new Error('The worktree has no branch (a detached HEAD).');
         if (hasUncommittedChanges(before)) throw new Error('The worktree has uncommitted changes. Commit or stash them first.');
-        await run(worktree, ['fetch', '--quiet', '--prune', 'origin'], { timeout: 60_000 });
-        this.fetches.set(await this.commonDir(worktree), { at: Date.now() });
-        const target = onto ? `origin/${onto}` : await this.defaultRemoteBranch(worktree);
-        if (!target || (await run(worktree, ['rev-parse', '--verify', '-q', `${target}^{commit}`], { allowFailure: true })) === undefined) {
-            throw new Error(onto ? `The branch "origin/${onto}" does not exist.` : 'ShipWarden cannot find the default branch of "origin".');
-        }
+        const target = await this.fetchRebaseTarget(worktree, onto);
         if (target === `origin/${before.branch}`) throw new Error(`The branch is ${target} itself. Use Pull to get its new commits.`);
         const changes = await this.status(worktree);
         if (changes.upstream && changes.behind > 0 && changes.ahead === 0) {
@@ -710,6 +711,30 @@ export class GitChangesService {
         const changed = (await this.head(worktree)) !== head;
         if (changed) remember();
         return { status: 'done', onto: target, changed };
+    }
+
+    /**
+     * Fetches "origin" and tells whether the branch needs a rebase onto "origin/<onto>". It changes no branch, so an
+     * agent can do the rebase. `oldBases` work as in `rebase`: the result has the old base for "git rebase --onto".
+     */
+    async rebaseCheck(worktree: string, onto: string, oldBases: readonly string[] = []): Promise<RebaseCheck> {
+        checkRebaseInput(onto, oldBases);
+        const target = await this.fetchRebaseTarget(worktree, onto);
+        const from = await this.forkPoint(worktree, oldBases);
+        // The rebase changes nothing when HEAD has the target, and the old base is in the target too.
+        const needed = !(await isAncestor(worktree, target, 'HEAD')) || (from !== undefined && !(await isAncestor(worktree, from, target)));
+        return { target, ...(from ? { from } : {}), needed };
+    }
+
+    /** Fetches "origin" and returns "origin/<onto>", or the default branch of "origin". Throws when it does not exist. */
+    private async fetchRebaseTarget(worktree: string, onto: string | undefined): Promise<string> {
+        await run(worktree, ['fetch', '--quiet', '--prune', 'origin'], { timeout: 60_000 });
+        this.fetches.set(await this.commonDir(worktree), { at: Date.now() });
+        const target = onto ? `origin/${onto}` : await this.defaultRemoteBranch(worktree);
+        if (!target || (await run(worktree, ['rev-parse', '--verify', '-q', `${target}^{commit}`], { allowFailure: true })) === undefined) {
+            throw new Error(onto ? `The branch "origin/${onto}" does not exist.` : 'ShipWarden cannot find the default branch of "origin".');
+        }
+        return target;
     }
 
     /**

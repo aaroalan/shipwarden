@@ -242,6 +242,28 @@ describe('GitChangesService rebase', () => {
 
         it('refuses an old base that is not a commit hash', async () => {
             await expect(git.rebase(repo, 'main', ['--exec=x'])).rejects.toThrow(/not a commit hash/);
+            await expect(git.rebaseCheck(repo, 'main', ['--exec=x'])).rejects.toThrow(/not a commit hash/);
+        });
+
+        it('tells that a branch needs a rebase after a squash merge, and changes nothing', async () => {
+            const oldBase = makeStack();
+            inOther('merge', '-q', '--squash', 'origin/feature');
+            inOther('commit', '-q', '-m', 'Parent (#1)');
+            inOther('push', '-q', 'origin', 'main');
+            const before = head();
+
+            expect(await git.rebaseCheck(repo, 'main', [oldBase])).toEqual({ target: 'origin/main', from: oldBase, needed: true });
+            expect(head()).toBe(before);
+            await git.rebase(repo, 'main', [oldBase]);
+            expect(await git.rebaseCheck(repo, 'main', [oldBase])).toMatchObject({ target: 'origin/main', needed: false });
+        });
+
+        it('tells that a child with all commits of its parent needs no rebase', async () => {
+            const oldBase = makeStack();
+            expect(await git.rebaseCheck(repo, 'feature', [oldBase])).toEqual({ target: 'origin/feature', from: oldBase, needed: false });
+            expect(await git.rebaseCheck(repo, 'main')).toEqual({ target: 'origin/main', needed: false });
+            pushToMain('b.txt', 'b\n', 'Add b on main');
+            expect(await git.rebaseCheck(repo, 'main')).toEqual({ target: 'origin/main', needed: true });
         });
     });
 });

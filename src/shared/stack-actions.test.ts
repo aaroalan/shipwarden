@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { RebaseResult } from './git';
 import type { MergeMethod, PullRequest } from './github';
 import { newStep, type PlanStep } from './plans';
-import { mergeStack, parentsFirst, rebaseStack, stackEntries, stackLines, type StackEntry, type StackGit, type StackHost } from './stack-actions';
+import {
+    mergeStack,
+    parentsFirst,
+    rebaseStack,
+    stackEntries,
+    stackLines,
+    stackRebasePrompt,
+    type RebaseStackOptions,
+    type StackEntry,
+    type StackGit,
+    type StackHost
+} from './stack-actions';
 
 const REPO = '/repos/app';
 
@@ -100,87 +110,154 @@ describe('stackLines', () => {
     });
 });
 
-/** A fake git that records the calls. `conflictAt` stops the rebase of that worktree on a conflict. */
-function fakeGit(options: { conflictAt?: string; failAt?: string; unchanged?: string[] } = {}) {
+/** What the fake agent of a worktree does with the rebase prompt. */
+type AgentOutcome = 'push' | 'in-progress' | 'no-rebase' | 'no-push' | 'throw';
+
+/**
+ * A fake git and a fake agent that record the calls. A branch in `upToDate` needs no rebase. The agent of a branch
+ * rebases and pushes, or does what `agent` tells. A branch in `localAhead` has a local commit that is not pushed.
+ */
+function fakeStack(options: { upToDate?: string[]; agent?: Record<string, AgentOutcome>; checkFailAt?: string; localAhead?: string[] } = {}) {
     const calls: string[] = [];
+    const rebased = new Set(options.upToDate ?? []);
+    const state = new Map<string, { rebase?: boolean; ahead: number }>();
     const git: StackGit = {
-        async rebase(worktree, onto, oldBases) {
-            calls.push(`rebase ${worktree} ${onto} [${oldBases.join(',')}]`);
-            if (worktree === options.failAt) throw new Error('The worktree has uncommitted changes.');
-            if (worktree === options.conflictAt) return { status: 'conflict', state: { onto: 'f00' } } satisfies RebaseResult;
-            return { status: 'done', onto: `origin/${onto}`, changed: !options.unchanged?.includes(worktree) };
+        async check(worktree, onto, oldBases) {
+            calls.push(`check ${worktree} ${onto} [${oldBases.join(',')}]`);
+            if (worktree === options.checkFailAt) throw new Error('The branch "origin/x" does not exist.');
+            return { target: `origin/${onto}`, ...(oldBases[0] ? { from: oldBases[0] } : {}), needed: !rebased.has(worktree) };
         },
         async changes(worktree) {
-            return { upstream: 'origin/x', ahead: options.unchanged?.includes(worktree) ? 0 : 2 };
+            const current = state.get(worktree);
+            return {
+                upstream: 'origin/x',
+                ahead: current?.ahead ?? (options.localAhead?.includes(worktree) ? 1 : 0),
+                behind: 0,
+                ...(current?.rebase ? { rebase: { onto: 'f00' } } : {})
+            };
         },
         async pushWithLease(worktree) {
             calls.push(`push ${worktree}`);
         }
     };
-    return { git, calls };
+    const agent: RebaseStackOptions['agent'] = async (item, prompt) => {
+        const worktree = item.worktreePath as string;
+        calls.push(`agent ${worktree}`);
+        expect(prompt).toContain(`origin/${item.onto}`);
+        const outcome = options.agent?.[worktree] ?? 'push';
+        if (outcome === 'throw') throw new Error('The usage budget stops new agents.');
+        if (outcome === 'in-progress') state.set(worktree, { rebase: true, ahead: 0 });
+        if (outcome === 'push' || outcome === 'no-push') rebased.add(worktree);
+        if (outcome === 'no-push') state.set(worktree, { ahead: 2 });
+    };
+    return { git, agent, calls };
 }
 
 describe('rebaseStack', () => {
-    it('rebases and pushes each branch in order, the bottom first, onto its parent', async () => {
-        const { git, calls } = fakeGit();
+    it('gives each branch to its agent in order, the bottom first, onto its parent', async () => {
+        const { git, agent, calls } = fakeStack();
         const states: string[] = [];
         const result = await rebaseStack(STACK, {
             git,
+            agent,
             headBefore: item => `${item.branch}0000000`,
             progress: (key, state) => states.push(`${key} ${state.status}`)
         });
-        expect(result.status).toBe('done');
-        expect(calls).toEqual(['rebase /wt/a main []', 'push /wt/a', 'rebase /wt/b a [a0000000]', 'push /wt/b', 'rebase /wt/c b [b0000000]', 'push /wt/c']);
+        expect(result).toMatchObject({ status: 'done', text: 'ShipWarden rebased and pushed 3 of 3 branches.' });
+        expect(calls).toEqual([
+            'check /wt/a main []',
+            'agent /wt/a',
+            'check /wt/a main []',
+            'check /wt/b a [a0000000]',
+            'agent /wt/b',
+            'check /wt/b a [a0000000]',
+            'check /wt/c b [b0000000]',
+            'agent /wt/c',
+            'check /wt/c b [b0000000]'
+        ]);
         expect(states.filter(item => item.endsWith('done'))).toEqual(['octo/app#1 done', 'octo/app#2 done', 'octo/app#3 done']);
     });
 
-    it('stops at the first conflict, names the branch, and does not touch the branches above it', async () => {
-        const { git, calls } = fakeGit({ conflictAt: '/wt/b' });
-        const result = await rebaseStack(STACK, { git, progress: () => undefined });
-        expect(result).toMatchObject({ status: 'stopped', key: 'octo/app#2', reason: 'conflict' });
-        expect(result.text).toContain('#2 (b)');
-        expect(result.text).toContain('still in progress in /wt/b');
-        expect(calls).toEqual(['rebase /wt/a main []', 'push /wt/a', 'rebase /wt/b a []']);
+    it('starts no agent for a branch that is up to date, and pushes a local commit with a lease', async () => {
+        const { git, agent, calls } = fakeStack({ upToDate: ['/wt/a', '/wt/b', '/wt/c'], localAhead: ['/wt/b'] });
+        const result = await rebaseStack(STACK, { git, agent, progress: () => undefined });
+        expect(result).toMatchObject({ status: 'done', text: 'ShipWarden rebased and pushed 1 of 3 branches.' });
+        expect(calls.filter(call => !call.startsWith('check'))).toEqual(['push /wt/b']);
     });
 
-    it('stops when a rebase cannot start', async () => {
-        const { git, calls } = fakeGit({ failAt: '/wt/a' });
-        const result = await rebaseStack(STACK, { git, progress: () => undefined });
-        expect(result).toMatchObject({ status: 'stopped', key: 'octo/app#1', reason: 'error' });
-        expect(calls).toHaveLength(1);
+    it('stops when the agent leaves the rebase in progress, and does not touch the branches above it', async () => {
+        const { git, agent, calls } = fakeStack({ agent: { '/wt/b': 'in-progress' } });
+        const result = await rebaseStack(STACK, { git, agent, progress: () => undefined });
+        expect(result).toMatchObject({ status: 'stopped', key: 'octo/app#2', reason: 'agent' });
+        expect(result.text).toContain('#2 (b)');
+        expect(result.text).toContain('still in progress in /wt/b');
+        expect(calls.some(call => call.includes('/wt/c'))).toBe(false);
+    });
+
+    it('stops when the agent did not rebase or did not push the branch', async () => {
+        const notRebased = fakeStack({ agent: { '/wt/a': 'no-rebase' } });
+        expect(await rebaseStack(STACK, { ...notRebased, progress: () => undefined })).toMatchObject({
+            status: 'stopped',
+            key: 'octo/app#1',
+            reason: 'agent',
+            text: expect.stringContaining('is not rebased onto main')
+        });
+        const notPushed = fakeStack({ agent: { '/wt/a': 'no-push' } });
+        expect(await rebaseStack(STACK, { ...notPushed, progress: () => undefined })).toMatchObject({
+            reason: 'agent',
+            text: expect.stringContaining('the agent did not push it')
+        });
+        expect(notPushed.calls.filter(call => call.startsWith('push'))).toEqual([]);
+    });
+
+    it('stops when the check fails or the agent cannot get the prompt', async () => {
+        const check = fakeStack({ checkFailAt: '/wt/a' });
+        expect(await rebaseStack(STACK, { ...check, progress: () => undefined })).toMatchObject({ status: 'stopped', key: 'octo/app#1', reason: 'error' });
+        expect(check.calls).toHaveLength(1);
+        const prompt = fakeStack({ agent: { '/wt/a': 'throw' } });
+        expect(await rebaseStack(STACK, { ...prompt, progress: () => undefined })).toMatchObject({
+            reason: 'error',
+            text: expect.stringContaining('The agent did not get the rebase')
+        });
     });
 
     it('stops at a branch without a worktree or with a working agent', async () => {
-        const { git, calls } = fakeGit();
-        const noWorktree = await rebaseStack([STACK[0], { ...STACK[1], worktreePath: undefined }], { git, progress: () => undefined });
+        const { git, agent, calls } = fakeStack();
+        const noWorktree = await rebaseStack([STACK[0], { ...STACK[1], worktreePath: undefined }], { git, agent, progress: () => undefined });
         expect(noWorktree).toMatchObject({ status: 'stopped', key: 'octo/app#2', reason: 'blocked' });
+        calls.length = 0;
         const busy = await rebaseStack(STACK, {
             git,
+            agent,
             busyReason: item => (item.branch === 'a' ? 'The agent is working.' : undefined),
             progress: () => undefined
         });
         expect(busy).toMatchObject({ status: 'stopped', key: 'octo/app#1', reason: 'blocked' });
-        expect(calls).toEqual(['rebase /wt/a main []', 'push /wt/a']);
-    });
-
-    it('does not push a branch that is up to date', async () => {
-        const { git, calls } = fakeGit({ unchanged: ['/wt/a', '/wt/b', '/wt/c'] });
-        const result = await rebaseStack(STACK, { git, progress: () => undefined });
-        expect(result).toMatchObject({ status: 'done', text: 'All branches of the stack are up to date.' });
-        expect(calls.filter(call => call.startsWith('push'))).toEqual([]);
+        expect(calls).toEqual([]);
     });
 
     it('changes the base of a pull request whose parent merged', async () => {
-        const { git } = fakeGit();
+        const { git, agent } = fakeStack();
         const retargets: string[] = [];
         await rebaseStack([entry('b', 'a', 2, { onto: 'main' })], {
             git,
+            agent,
             retarget: async (item, base) => {
                 retargets.push(`#${item.number} ${base}`);
             },
             progress: () => undefined
         });
         expect(retargets).toEqual(['#2 main']);
+    });
+});
+
+describe('stackRebasePrompt', () => {
+    it('uses "git rebase --onto" with an old base, and pushes with a lease', () => {
+        const prompt = stackRebasePrompt(STACK[1], { target: 'origin/a', from: 'abcdef0123', needed: true });
+        expect(prompt).toContain('Run "git rebase --onto origin/a abcdef0123".');
+        expect(prompt).toContain('Run "git push --force-with-lease origin b".');
+        expect(prompt).toContain('do not change the base of the pull request');
+        expect(stackRebasePrompt(STACK[0], { target: 'origin/main', needed: true })).toContain('Run "git rebase origin/main".');
     });
 });
 

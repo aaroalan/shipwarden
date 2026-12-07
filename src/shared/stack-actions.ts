@@ -1,7 +1,8 @@
-import type { GitChanges, RebaseResult } from './git';
+import type { GitChanges, RebaseCheck } from './git';
 import type { MergeMethod, PullRequest } from './github';
 import type { PlanStep } from './plans';
 import { restackOldBases } from './plans';
+import { resolveRule } from './rebase-conflict';
 
 /**
  * Stack actions of a plan PR group: "Rebase stack" and "Merge stack". A plan stacks its steps: each pull request
@@ -51,10 +52,10 @@ export interface StackItemState {
 export type StackRunResult =
     | { status: 'done'; text: string }
     /**
-     * The run stopped at the pull request with `key`. "conflict": a rebase stopped on a conflict and is still in
-     * progress in the worktree. "blocked": the pull request is not ready. "error": a git or host call failed.
+     * The run stopped at the pull request with `key`. "agent": the agent ended its turn, but the branch is not rebased
+     * or not pushed. "blocked": the pull request is not ready. "error": a git or host call failed.
      */
-    | { status: 'stopped'; key: string; reason: 'conflict' | 'blocked' | 'error'; text: string };
+    | { status: 'stopped'; key: string; reason: 'agent' | 'blocked' | 'error'; text: string };
 
 /** Tells the caller the new state of one pull request. */
 export type StackProgress = (key: string, state: StackItemState) => void;
@@ -167,15 +168,20 @@ export function stackLines(entries: readonly StackEntry[]): string {
 
 /** The git calls of "Rebase stack". */
 export interface StackGit {
-    /** Fetches "origin" and rebases the branch onto "origin/<onto>". See `api.git.rebase`. */
-    rebase(worktree: string, onto: string, oldBases: string[]): Promise<RebaseResult>;
-    changes(worktree: string): Promise<Pick<GitChanges, 'upstream' | 'ahead'>>;
+    /** Fetches "origin" and tells whether the branch needs a rebase onto "origin/<onto>". See `api.git.rebaseCheck`. */
+    check(worktree: string, onto: string, oldBases: string[]): Promise<RebaseCheck>;
+    changes(worktree: string): Promise<Pick<GitChanges, 'upstream' | 'ahead' | 'behind' | 'rebase'>>;
     /** Pushes the branch with "--force-with-lease". */
     pushWithLease(worktree: string): Promise<void>;
 }
 
 export interface RebaseStackOptions {
     git: StackGit;
+    /**
+     * Gives the prompt to the agent of the branch, and waits until the agent ends its turn. Without an agent, a new
+     * agent starts. It throws an error when the agent cannot get the prompt.
+     */
+    agent(entry: StackEntry, prompt: string): Promise<void>;
     /** Returns why the branch cannot rebase now, for example an agent that works in the worktree. */
     busyReason?(entry: StackEntry): string | undefined;
     /** Changes the base of the pull request to `onto`, when `onto` is not its base. */
@@ -186,53 +192,103 @@ export interface RebaseStackOptions {
 }
 
 /**
+ * Makes the agent prompt that rebases one branch of a stack onto `check.target` and pushes it. With `check.from`, the
+ * agent runs "git rebase --onto", so only the commits of the branch move. The agent does not change the base of the
+ * pull request. ShipWarden does that after the push.
+ */
+export function stackRebasePrompt(entry: Pick<StackEntry, 'number' | 'url' | 'branch'>, check: RebaseCheck): string {
+    const head = entry.branch;
+    const rebase = check.from ? `git rebase --onto ${check.target} ${check.from}` : `git rebase ${check.target}`;
+    const why = check.from
+        ? ` The commits up to ${check.from.slice(0, 7)} are from the branch below ${head}. This command moves only the commits of ${head}.`
+        : '';
+    return [
+        `Rebase the branch ${head} of pull request #${entry.number} (${entry.url}) onto ${check.target}. The pull request is part of a stack. ShipWarden rebases the stack from the bottom up, and it waits for you before the next branch. Do these steps in this order:`,
+        '',
+        '1. Run "git fetch origin".',
+        `2. Make sure that the worktree is on the branch ${head} and has no uncommitted changes. If it has uncommitted changes, stop and tell me.`,
+        `3. If ${head} only lacks commits of origin/${head}, run "git merge --ff-only origin/${head}". If each branch has commits that the other does not have, continue with the local ${head}.`,
+        `4. Run "${rebase}".${why}`,
+        `5. If a conflict occurs, resolve it. ${resolveRule(head)} Then run "git add" and "git rebase --continue". Do this for each conflict.`,
+        '6. Run the build, the type check, and the tests of the project. Fix each failure that the rebase caused, and commit the fixes.',
+        `7. Run "git push --force-with-lease origin ${head}".`,
+        '',
+        `Do not merge into ${head}. Do not change other branches, and do not change the base of the pull request. Do not push if the rebase or the tests fail. If the push fails, do not use "--force". Tell me what stopped you.`
+    ].join('\n');
+}
+
+/**
  * Rebases each branch of the stack onto its parent, the bottom first, and pushes it with "--force-with-lease". The
- * bottom branch moves onto its base branch. Each child then moves onto the pushed branch of its parent with
+ * agent of each branch does the rebase: it resolves the conflicts, runs the tests, and pushes. The run waits for the
+ * agent, then checks the branch, and then goes to the next branch. A branch that has all commits of its parent gets no
+ * agent.
+ *
+ * The bottom branch moves onto its base branch. Each child then moves onto the pushed branch of its parent with
  * "git rebase --onto", so only the commits of the child move.
  *
- * The run stops at the first problem. A conflict stops the run, and the rebase stays in progress in the worktree of
- * that branch. The user or the agent of the worktree resolves it. The branches below it are rebased and pushed. The
- * branches above it do not change.
+ * The run stops at the first problem. The branches below it are rebased and pushed. The branches above it do not
+ * change.
  */
 export async function rebaseStack(entries: readonly StackEntry[], options: RebaseStackOptions): Promise<StackRunResult> {
     const { git, progress } = options;
     let rebased = 0;
     for (const entry of entries) {
         const label = entryLabel(entry);
-        const stop = (reason: 'conflict' | 'blocked' | 'error', text: string): StackRunResult => {
+        const stop = (reason: 'agent' | 'blocked' | 'error', text: string): StackRunResult => {
             progress(entry.key, { status: 'stopped', text });
             return { status: 'stopped', key: entry.key, reason, text: `The rebase of the stack stopped at ${label}. ${text}` };
         };
-        if (!entry.worktreePath) return stop('blocked', 'The branch has no worktree on this Mac.');
+        const worktree = entry.worktreePath;
+        if (!worktree) return stop('blocked', 'The branch has no worktree on this Mac.');
         const busy = options.busyReason?.(entry);
         if (busy) return stop('blocked', busy);
         const parent = parentOf(entries, entry);
         const parentHead = parent ? options.headBefore?.(parent) : undefined;
         const oldBases = [...new Set([...entry.oldBases, ...(parentHead ? [parentHead] : [])])].filter(commit => COMMIT_HASH.test(commit));
-        progress(entry.key, { status: 'working', text: `Rebasing onto ${entry.onto}` });
-        let result: RebaseResult;
+        progress(entry.key, { status: 'working', text: 'Checking' });
+        let check: RebaseCheck;
         try {
-            result = await git.rebase(entry.worktreePath, entry.onto, oldBases);
+            check = await git.check(worktree, entry.onto, oldBases);
         } catch (error) {
-            return stop('error', `The rebase did not start: ${errorText(error)}`);
-        }
-        if (result.status === 'conflict') {
-            return stop(
-                'conflict',
-                `The rebase onto ${entry.onto} stopped on a conflict. The rebase is still in progress in ${entry.worktreePath}. Resolve the conflict, push the branch, then select "Rebase stack" again.`
-            );
+            return stop('error', `ShipWarden cannot check the branch: ${errorText(error)}`);
         }
         let pushed = false;
-        try {
-            const changes = await git.changes(entry.worktreePath);
-            if (!changes.upstream) return stop('error', 'The branch is rebased, but it has no upstream branch. Push it from the Changes tab.');
-            if (changes.ahead > 0) {
-                progress(entry.key, { status: 'working', text: 'Pushing with --force-with-lease' });
-                await git.pushWithLease(entry.worktreePath);
-                pushed = true;
+        if (check.needed) {
+            progress(entry.key, { status: 'working', text: `The agent is rebasing onto ${entry.onto}` });
+            try {
+                await options.agent(entry, stackRebasePrompt(entry, check));
+            } catch (error) {
+                return stop('error', `The agent did not get the rebase: ${errorText(error)}`);
             }
-        } catch (error) {
-            return stop('error', `The branch is rebased, but the push failed: ${errorText(error)}`);
+            progress(entry.key, { status: 'working', text: 'Checking the result of the agent' });
+            let after: RebaseCheck;
+            let changes: Awaited<ReturnType<StackGit['changes']>>;
+            try {
+                after = await git.check(worktree, entry.onto, oldBases);
+                changes = await git.changes(worktree);
+            } catch (error) {
+                return stop('error', `ShipWarden cannot check the branch after the agent stopped: ${errorText(error)}`);
+            }
+            const next = 'Read the tab of the agent. Then select "Rebase stack" again.';
+            if (changes.rebase) return stop('agent', `The agent stopped, and the rebase is still in progress in ${worktree}. ${next}`);
+            if (after.needed) return stop('agent', `The agent stopped, but the branch is not rebased onto ${entry.onto}. ${next}`);
+            if (!changes.upstream || changes.ahead > 0 || changes.behind > 0) {
+                return stop('agent', `The branch is rebased, but the agent did not push it. ${next}`);
+            }
+            pushed = true;
+        } else {
+            // The branch has the commits of its parent. A local rebase that is not pushed still needs the push.
+            try {
+                const changes = await git.changes(worktree);
+                if (!changes.upstream) return stop('error', 'The branch has no upstream branch. Push it from the Changes tab.');
+                if (changes.ahead > 0) {
+                    progress(entry.key, { status: 'working', text: 'Pushing with --force-with-lease' });
+                    await git.pushWithLease(worktree);
+                    pushed = true;
+                }
+            } catch (error) {
+                return stop('error', `The push failed: ${errorText(error)}`);
+            }
         }
         if (entry.onto !== entry.base && options.retarget) {
             try {

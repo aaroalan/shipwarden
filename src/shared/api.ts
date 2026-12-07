@@ -57,7 +57,7 @@ import type { SetupCheckId, SetupCheckResult } from './setup-checks';
 import type { ProjectsState, PullRepoResult, PullRepoTarget } from './projects';
 import type { ProviderUsage } from './usage';
 import type { UpdateState } from './updates';
-import type { BranchDiff, ChangeContents, ChangeSide, CommitResult, FetchResult, GitChanges, RebaseConflictInput, RebaseResult } from './git';
+import type { BranchDiff, ChangeContents, ChangeSide, CommitResult, FetchResult, GitChanges, RebaseCheck, RebaseConflictInput, RebaseResult } from './git';
 import type { CompareGroup } from './agent-compare';
 import type { QueueState } from './task-queue';
 import type { StatsCiChange, StatsEvent, StatsStart } from './stats';
@@ -190,6 +190,11 @@ export interface ShipWardenApi {
          * base of a stacked branch), it runs "git rebase --onto" and moves only the commits of the branch itself.
          */
         rebase(worktree: string, onto?: string, oldBases?: string[]): Promise<RebaseResult>;
+        /**
+         * Fetches "origin" and tells whether the branch needs a rebase onto "origin/<onto>". It changes no branch. With
+         * `oldBases`, the result has the old base for "git rebase --onto", as `rebase` finds it.
+         */
+        rebaseCheck(worktree: string, onto: string, oldBases?: string[]): Promise<RebaseCheck>;
         /** Runs "git rebase --continue" after the conflicts are resolved and staged. */
         rebaseContinue(worktree: string): Promise<RebaseResult>;
         /** Runs "git rebase --skip". The commit that stopped the rebase is lost. */
@@ -1350,6 +1355,7 @@ export const IpcChannels = {
     gitRebaseSkip: 'git:rebaseSkip',
     gitRebaseAbort: 'git:rebaseAbort',
     gitRebaseConflict: 'git:rebaseConflict',
+    gitRebaseCheck: 'git:rebaseCheck',
     gitPushWithLease: 'git:pushWithLease',
     updatesCheck: 'updates:check',
     updatesInstall: 'updates:install',

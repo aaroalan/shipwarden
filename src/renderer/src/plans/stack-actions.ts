@@ -13,13 +13,13 @@ import {
     type StackRunResult
 } from '@shared/stack-actions';
 import { confirmDialog } from '../components/ConfirmDialog';
-import { conflictPromptFor } from '../git/rebase-actions';
 import { gitChanged } from '../git/git-store';
 import { mergeBlocker, selectMergeMethod } from '../github/merge-state';
 import { cachedPullRequest, writePullRequest } from '../github/pull-request-cache';
 import { mergePullRequest } from '../github/pull-request-mutations';
 import { keyRoots, queryClient } from '../query-client';
 import { agentStateStore } from '../terminal/agent-state-store';
+import { budgetWait } from '../usage-budget';
 import { errorText } from '../util';
 import { loadPullRequest } from './plan-actions';
 import { cachedPlan, updatePlan } from './plan-queries';
@@ -43,8 +43,6 @@ export interface StackRun {
     items: Record<string, StackItemState>;
     /** The result, when the run finished. */
     result?: StackRunResult;
-    /** The plan and the step of a rebase conflict. "Send to agent" gives the conflict to the agent of the step. */
-    conflict?: { planId: string; stepId: string; worktreePath: string; branch: string };
 }
 
 /** The state of the stack action of a group. */
@@ -143,9 +141,9 @@ function confirmStack(kind: StackActionKind, entries: readonly StackEntry[]): Pr
             ? {
                   title: `Rebase ${entries.length === 1 ? 'the branch' : `the ${entries.length} branches`} of the stack?`,
                   message:
-                      'ShipWarden rebases each branch onto its parent, the bottom first, and pushes it with --force-with-lease. It stops at the first conflict and keeps that rebase in progress, so you or the agent can resolve it.',
+                      'The agent of each branch rebases it onto its parent, the bottom first. The agent resolves the conflicts, runs the tests, and pushes with --force-with-lease. ShipWarden waits for each agent before the next branch. A branch that is up to date gets no agent. The run stops when an agent does not push.',
                   detail: stackLines(entries),
-                  confirmLabel: 'Rebase and push',
+                  confirmLabel: 'Rebase with agents',
                   danger: true
               }
             : {
@@ -190,10 +188,11 @@ export async function runRebaseStack(groupId: string, planId: string): Promise<v
     try {
         result = await rebaseStack(entries, {
             git: {
-                rebase: (worktree, onto, oldBases) => api.git.rebase(worktree, onto, oldBases).finally(gitChanged),
+                check: (worktree, onto, oldBases) => api.git.rebaseCheck(worktree, onto, oldBases).finally(gitChanged),
                 changes: worktree => api.git.changes(worktree),
                 pushWithLease: worktree => api.git.pushWithLease(worktree).finally(gitChanged)
             },
+            agent: (entry, prompt) => rebaseWithAgent(planId, entry, prompt).finally(gitChanged),
             busyReason: entry => busyReason(plan, entry),
             retarget: (entry, base) => retarget(planId, entry, base),
             headBefore: entry => heads.get(entry.key) || undefined,
@@ -209,23 +208,56 @@ export async function runRebaseStack(groupId: string, planId: string): Promise<v
     } finally {
         await planRunner.release(planId);
     }
-    const stopped = result.status === 'stopped' && result.reason === 'conflict' ? entries.find(entry => entry.key === result.key) : undefined;
-    patchRun(groupId, current => ({
-        ...current,
-        status: 'finished',
-        result,
-        ...(stopped?.worktreePath ? { conflict: { planId, stepId: stopped.stepId, worktreePath: stopped.worktreePath, branch: stopped.branch } } : {})
-    }));
+    patchRun(groupId, current => ({ ...current, status: 'finished', result }));
 }
 
-/** Sends the rebase conflict of the last "Rebase stack" to the agent of the step. */
-export async function sendStackConflict(groupId: string): Promise<void> {
-    const state = runs.get(groupId);
-    const conflict = state && state.status !== 'idle' ? state.conflict : undefined;
-    if (!conflict) return;
-    const prompt = await conflictPromptFor(conflict.worktreePath, undefined);
-    await planRunner.followUp(conflict.planId, conflict.stepId, prompt, `Resolving the rebase conflict of ${conflict.branch}`);
-    patchRun(groupId, current => ({ ...current, conflict: undefined }));
+/** The start of a turn is a little before the prompt. This covers the clocks of the agent and the app. */
+const TURN_MARGIN_MS = 2000;
+/** The longest time that "Rebase stack" waits for one agent. Then the run checks the branch and stops. */
+const AGENT_TURN_TIMEOUT_MS = 60 * 60_000;
+
+/**
+ * Gives the rebase prompt to the agent of the step, and waits until the agent ends its turn. Without an agent, a new
+ * agent starts. The usage budget can stop a new agent.
+ */
+async function rebaseWithAgent(planId: string, entry: StackEntry, prompt: string): Promise<void> {
+    const step = cachedPlan(planId)?.steps.find(item => item.id === entry.stepId);
+    const wait = budgetWait(undefined, step?.repo);
+    if (wait) throw new Error(`The usage budget stops new agents: ${wait}.`);
+    const from = Date.now() - TURN_MARGIN_MS;
+    await planRunner.followUp(planId, entry.stepId, prompt, `Rebasing ${entry.branch} onto ${entry.onto}`);
+    const sessionId = cachedPlan(planId)?.steps.find(item => item.id === entry.stepId)?.sessionId;
+    if (!sessionId) throw new Error('The agent did not start.');
+    await waitForTurnEnd(sessionId, from, AGENT_TURN_TIMEOUT_MS);
+}
+
+/**
+ * Waits until the agent of a session ends a turn that started after `from`, or stops, or its tab closes. Only "done"
+ * ends a turn: a new agent can be "idle" before it gets the prompt. After `timeout`, the wait ends too.
+ */
+export function waitForTurnEnd(sessionId: string, from: number, timeout: number): Promise<void> {
+    return new Promise(resolve => {
+        let seen = false;
+        const ended = () => {
+            const update = agentStateStore.getSnapshot().get(sessionId);
+            if (!update) return seen;
+            seen = true;
+            return update.state === 'exited' || (update.state === 'done' && update.at >= from);
+        };
+        if (ended()) {
+            resolve();
+            return;
+        }
+        const finish = () => {
+            clearTimeout(limit);
+            unsubscribe();
+            resolve();
+        };
+        const limit = setTimeout(finish, timeout);
+        const unsubscribe = agentStateStore.subscribe(() => {
+            if (ended()) finish();
+        });
+    });
 }
 
 /** Puts the merged pull requests into the merged list of each repository, so the plan sees them without a load. */

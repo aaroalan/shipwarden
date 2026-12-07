@@ -20,16 +20,7 @@ import {
 import { errorText } from '../util';
 import { updatePlan, usePlans } from '../plans/plan-queries';
 import { moveGroupPullRequest } from '../plans/plan-group';
-import {
-    dismissStackRun,
-    mergeStackBlocker,
-    planStack,
-    runMergeStack,
-    runRebaseStack,
-    sendStackConflict,
-    useStackRun,
-    type StackRun
-} from '../plans/stack-actions';
+import { dismissStackRun, mergeStackBlocker, planStack, runMergeStack, runRebaseStack, useStackRun, type StackRun } from '../plans/stack-actions';
 import type { StackItemState } from '@shared/stack-actions';
 import type { Plan } from '@shared/plans';
 import type { ProjectsState } from '@shared/projects';
@@ -587,7 +578,11 @@ function StackButtons({ stack }: { stack: StackInfo }) {
                 size="sm"
                 icon={<GitPullRequestArrow size={14} />}
                 disabled={busy || !!waitReason || !!rebaseReason}
-                title={waitReason ?? rebaseReason ?? 'Rebase each branch onto its parent, the bottom first, and push it with --force-with-lease.'}
+                title={
+                    waitReason ??
+                    rebaseReason ??
+                    'The agent of each branch rebases it onto its parent, the bottom first, and pushes it with --force-with-lease.'
+                }
                 onClick={start(runRebaseStack)}
             >
                 Rebase stack
@@ -659,7 +654,11 @@ function StackStatus({ groupId }: { groupId: string }) {
         return (
             <div className="agent-review-status running review-group-status" role="status">
                 <LoaderCircle size={13} className="spin" />
-                <span>{run.kind === 'rebase' ? 'Rebasing the stack. Each row shows its progress.' : 'Merging the stack. Each row shows its progress.'}</span>
+                <span>
+                    {run.kind === 'rebase'
+                        ? 'The agents are rebasing the stack. Each row shows its progress.'
+                        : 'Merging the stack. Each row shows its progress.'}
+                </span>
             </div>
         );
     }
@@ -667,33 +666,14 @@ function StackStatus({ groupId }: { groupId: string }) {
 }
 
 function StackResult({ groupId, name, run }: { groupId: string; name: string; run: StackRun }) {
-    const [sending, setSending] = useState(false);
-    const [error, setError] = useState<string>();
     const result = run.result;
     if (!result) return null;
     const stopped = result.status === 'stopped';
-    const send = async () => {
-        setSending(true);
-        setError(undefined);
-        try {
-            await sendStackConflict(groupId);
-        } catch (err) {
-            setError(errorText(err));
-        } finally {
-            setSending(false);
-        }
-    };
     return (
         <div className={`agent-review-status review-group-status${stopped ? ' error' : ''}`} role={stopped ? 'alert' : 'status'}>
             <span className={stopped ? 'agent-review-error' : undefined}>
                 {name}: {result.text}
-                {error && ` The agent did not get the conflict: ${error}`}
             </span>
-            {run.conflict && (
-                <Button variant="link" disabled={sending} onClick={() => void send()}>
-                    Send to agent
-                </Button>
-            )}
             <IconButton size="sm" icon={<X size={14} />} label="Hide the result" onClick={() => dismissStackRun(groupId)} />
         </div>
     );
