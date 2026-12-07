@@ -269,11 +269,12 @@ export const INSTALLER_SCRIPT = [
 ].join('\n');
 
 /**
- * Returns the app bundle path of a packaged ShipWarden, from the path of its executable. In development, the
+ * Returns the app bundle path of a packaged ShipWarden, from the path of its executable. The bundle can have a
+ * different name, for example "ShipWarden 2.app". The executable name is always ShipWarden. In development, the
  * executable is in Electron.app of node_modules. The updater must never replace that, so the result is undefined.
  */
 export function bundlePathOf(execPath: string, isPackaged: boolean): string | undefined {
     if (!isPackaged) return undefined;
-    const match = /^(.*\/ShipWarden\.app)\/Contents\/MacOS\/ShipWarden$/.exec(execPath);
+    const match = /^(.*\/[^/]+\.app)\/Contents\/MacOS\/ShipWarden$/.exec(execPath);
     return match?.[1];
 }

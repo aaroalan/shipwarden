@@ -10,6 +10,16 @@ describe('bundlePathOf', () => {
         expect(bundlePathOf('/Applications/ShipWarden.app/Contents/MacOS/ShipWarden', true)).toBe('/Applications/ShipWarden.app');
     });
 
+    it('finds a renamed app bundle', () => {
+        expect(bundlePathOf('/Applications/ShipWarden 2.app/Contents/MacOS/ShipWarden', true)).toBe('/Applications/ShipWarden 2.app');
+        expect(bundlePathOf('/Users/me/Apps/ShipWarden (1).app/Contents/MacOS/ShipWarden', true)).toBe('/Users/me/Apps/ShipWarden (1).app');
+    });
+
+    it('never returns a path that is not an app bundle', () => {
+        expect(bundlePathOf('/opt/ShipWarden/Contents/MacOS/ShipWarden', true)).toBeUndefined();
+        expect(bundlePathOf('/Applications/ShipWarden.app/Contents/MacOS/Other', true)).toBeUndefined();
+    });
+
     it('never returns the Electron app of development', () => {
         const dev = '/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron';
         expect(bundlePathOf(dev, false)).toBeUndefined();
