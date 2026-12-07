@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { CircleAlert, Info, Pencil, TriangleAlert } from 'lucide-react';
-import { Button, Input } from './ui';
+import { Button, Input, TextArea } from './ui';
 import { modalOpen, trapTab } from './use-modal';
 
 export interface ConfirmOptions {
@@ -23,7 +23,7 @@ interface Request extends ConfirmOptions {
     /** True for a message with only one button. */
     notice?: boolean;
     /** A text field. Its value is the answer of `promptDialog`. */
-    input?: { value: string; placeholder?: string };
+    input?: { value: string; placeholder?: string; multiline?: boolean };
     resolve(value: boolean): void;
 }
 
@@ -67,10 +67,11 @@ export async function alertDialog(title: string, message?: string): Promise<void
 
 /**
  * Asks the user for a text in a dialog of the app, for example a new name. Resolves the trimmed text, or undefined
- * when the user cancels. An empty text is a valid answer (for example "no name").
+ * when the user cancels. An empty text is a valid answer (for example "no name"). With `multiline`, the field has more
+ * than one line, and Enter adds a line. Then Cmd+Enter or Ctrl+Enter agrees.
  */
-export async function promptDialog(options: ConfirmOptions & { value?: string; placeholder?: string }): Promise<string | undefined> {
-    const input = { value: options.value ?? '', placeholder: options.placeholder };
+export async function promptDialog(options: ConfirmOptions & { value?: string; placeholder?: string; multiline?: boolean }): Promise<string | undefined> {
+    const input = { value: options.value ?? '', placeholder: options.placeholder, multiline: options.multiline };
     const ok = await push({ ...options, input });
     return ok ? input.value.trim() : undefined;
 }
@@ -98,6 +99,7 @@ export function DialogHost() {
     const current = useSyncExternalStore(subscribe, () => queue[0]);
     const confirmButton = useRef<HTMLButtonElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+    const textAreaRef = useRef<HTMLTextAreaElement>(null);
     const previousFocus = useRef<Element | null>(null);
     const [text, setText] = useState('');
 
@@ -108,7 +110,7 @@ export function DialogHost() {
         if (current.input) {
             setText(current.input.value);
             // The field gets the focus, with its text selected, so the user can type a new text at once.
-            requestAnimationFrame(() => inputRef.current?.select());
+            requestAnimationFrame(() => (current.input?.multiline ? textAreaRef.current : inputRef.current)?.select());
         } else {
             confirmButton.current?.focus();
         }
@@ -119,7 +121,7 @@ export function DialogHost() {
     }, [current?.id]);
 
     if (!current) return null;
-    const Icon = current.input ? Pencil : current.notice ? Info : current.danger ? TriangleAlert : CircleAlert;
+    const Icon = current.notice ? Info : current.danger ? TriangleAlert : current.input ? Pencil : CircleAlert;
     const confirm = () => {
         if (current.input) current.input.value = text;
         answer(current, true);
@@ -156,7 +158,23 @@ export function DialogHost() {
                             <p key={index}>{text}</p>
                         ))}
                         {current.detail && <pre className="confirm-detail">{current.detail}</pre>}
-                        {current.input && (
+                        {current.input?.multiline && (
+                            <TextArea
+                                ref={textAreaRef}
+                                className="confirm-input"
+                                rows={4}
+                                value={text}
+                                placeholder={current.input.placeholder}
+                                onChange={event => setText(event.target.value)}
+                                onKeyDown={event => {
+                                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                                        event.preventDefault();
+                                        confirm();
+                                    }
+                                }}
+                            />
+                        )}
+                        {current.input && !current.input.multiline && (
                             <Input
                                 ref={inputRef}
                                 className="confirm-input"

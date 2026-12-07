@@ -259,6 +259,13 @@ describe('stackRebasePrompt', () => {
         expect(prompt).toContain('do not change the base of the pull request');
         expect(stackRebasePrompt(STACK[0], { target: 'origin/main', needed: true })).toContain('Run "git rebase origin/main".');
     });
+
+    it('adds the instructions of the user at the end', () => {
+        const check = { target: 'origin/main', needed: true };
+        const prompt = stackRebasePrompt(STACK[0], check, '  Keep the version of main in package.json.\n');
+        expect(prompt.endsWith('Also follow these instructions of the user for this rebase:\n\nKeep the version of main in package.json.')).toBe(true);
+        expect(stackRebasePrompt(STACK[0], check, '   ')).toBe(stackRebasePrompt(STACK[0], check));
+    });
 });
 
 function pullRequest(number: number, base: string, extra: Partial<PullRequest> = {}): PullRequest {

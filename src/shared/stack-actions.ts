@@ -189,14 +189,16 @@ export interface RebaseStackOptions {
     /** The head commit of the branch on the host before the run. The children use it as their old base. */
     headBefore?(entry: StackEntry): string | undefined;
     progress: StackProgress;
+    /** More instructions of the user for each agent, for example how to resolve a conflict. Empty: no instructions. */
+    instructions?: string;
 }
 
 /**
  * Makes the agent prompt that rebases one branch of a stack onto `check.target` and pushes it. With `check.from`, the
  * agent runs "git rebase --onto", so only the commits of the branch move. The agent does not change the base of the
- * pull request. ShipWarden does that after the push.
+ * pull request. ShipWarden does that after the push. The `instructions` of the user go at the end of the prompt.
  */
-export function stackRebasePrompt(entry: Pick<StackEntry, 'number' | 'url' | 'branch'>, check: RebaseCheck): string {
+export function stackRebasePrompt(entry: Pick<StackEntry, 'number' | 'url' | 'branch'>, check: RebaseCheck, instructions?: string): string {
     const head = entry.branch;
     const rebase = check.from ? `git rebase --onto ${check.target} ${check.from}` : `git rebase ${check.target}`;
     const why = check.from
@@ -213,7 +215,8 @@ export function stackRebasePrompt(entry: Pick<StackEntry, 'number' | 'url' | 'br
         '6. Run the build, the type check, and the tests of the project. Fix each failure that the rebase caused, and commit the fixes.',
         `7. Run "git push --force-with-lease origin ${head}".`,
         '',
-        `Do not merge into ${head}. Do not change other branches, and do not change the base of the pull request. Do not push if the rebase or the tests fail. If the push fails, do not use "--force". Tell me what stopped you.`
+        `Do not merge into ${head}. Do not change other branches, and do not change the base of the pull request. Do not push if the rebase or the tests fail. If the push fails, do not use "--force". Tell me what stopped you.`,
+        ...(instructions?.trim() ? ['', 'Also follow these instructions of the user for this rebase:', '', instructions.trim()] : [])
     ].join('\n');
 }
 
@@ -256,7 +259,7 @@ export async function rebaseStack(entries: readonly StackEntry[], options: Rebas
         if (check.needed) {
             progress(entry.key, { status: 'working', text: `The agent is rebasing onto ${entry.onto}` });
             try {
-                await options.agent(entry, stackRebasePrompt(entry, check));
+                await options.agent(entry, stackRebasePrompt(entry, check, options.instructions));
             } catch (error) {
                 return stop('error', `The agent did not get the rebase: ${errorText(error)}`);
             }
