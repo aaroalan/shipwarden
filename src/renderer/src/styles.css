@@ -1136,6 +1136,81 @@ details.chat-tool[open] > .chat-tool-summary {
     min-width: 0;
 }
 
+/* The row of the icon, the text, and the button. A dialog with choices shows the list below the row. */
+.chat-waiting-row {
+    display: contents;
+}
+
+.chat-waiting.with-choices {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.chat-waiting.with-choices .chat-waiting-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.chat-choices {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0 0 0 22px;
+    list-style: none;
+}
+
+.chat-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--control-radius);
+    background: none;
+    color: var(--text-strong);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.chat-choice:hover:not(:disabled),
+.chat-choice:focus-visible {
+    border-color: var(--border);
+    background: var(--hover);
+}
+
+.chat-choice:disabled {
+    cursor: default;
+    opacity: 0.4;
+}
+
+.chat-choice.answering:disabled {
+    opacity: 1;
+}
+
+.chat-choice-number {
+    flex: none;
+    min-width: 18px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.chat-choice-label {
+    flex: 1;
+    min-width: 0;
+}
+
+.chat-choices-error {
+    margin: 0;
+    padding-left: 22px;
+    color: var(--danger);
+}
+
 .chat-composer {
     display: flex;
     flex-wrap: wrap;

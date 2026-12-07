@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { AgentDialog } from '@shared/agent-dialog';
 import type { Automation } from '@shared/automations';
 import { checkFactories, type Factory } from '@shared/factories';
 import { EMPTY_LINKS, withLinks, withoutLink, type TaskPullRequest, type TaskPullRequestState } from '@shared/task-pull-requests';
@@ -73,6 +74,8 @@ interface SetupOptions {
     pullRequestLinks?: TaskPullRequest[];
     /** The events of the agent stats log. */
     statsEvents?: StatsEvent[];
+    /** The dialog that the agents show. */
+    dialog?: AgentDialog;
 }
 
 function group(change: Partial<PrGroup> = {}): PrGroup {
@@ -212,6 +215,7 @@ function setup(options: SetupOptions = {}) {
                 sessionId: 's1',
                 agent: 'Claude Code'
             };
+            if (request.action === 'agent.dialog') return options.dialog ? { message: 'Dialog.', dialog: options.dialog } : { message: 'No dialog.' };
             return request.action === 'plan.create' ? { ...result, plan: request.plan } : result;
         },
         now: () => {
@@ -373,6 +377,38 @@ describe('the core operations', () => {
         expect(pages).toEqual([{ action: 'agent.stop', sessionIds: ['s3'] }]);
         await expect(runAsAgent('agent.stop', { session: 's1' }, '/w/app/login', 's1')).rejects.toThrow('cannot stop its own session');
         await expect(run('agent.stop', { session: 'nothing' })).rejects.toMatchObject({ code: 'notFound' });
+    });
+
+    it('answers the dialog of the agent that waits, after a check of the choice', async () => {
+        const sessions: TerminalSession[] = [
+            { id: 's1', title: 'Claude Code', cwd: '/w', worktreePath: '/w/app/login', isAgent: true, exited: false, agentState: 'waiting' },
+            { id: 's2', title: 'Codex', cwd: '/w', worktreePath: '/w/app/busy', isAgent: true, exited: false, agentState: 'working' }
+        ];
+        const dialog: AgentDialog = {
+            question: 'Do you want to proceed?',
+            selected: 1,
+            choices: [
+                { number: 1, label: 'Yes' },
+                { number: 2, label: 'No' }
+            ]
+        };
+        const { run, runAsAgent, pages, approvals } = setup({ sessions, dialog });
+        await expect(run('agent.answer')).rejects.toThrow('The choices are: 1. Yes, 2. No.');
+        await expect(run('agent.answer', { choice: 3 })).rejects.toMatchObject({ code: 'badRequest' });
+        expect(approvals).toEqual([]);
+        await run('agent.answer', { choice: 2 });
+        expect(approvals[0]).toMatchObject({ tool: 'agent.answer', once: true, summary: 'Answer "Do you want to proceed?" of Claude Code: No' });
+        expect(pages.at(-1)).toEqual({ action: 'agent.answer', sessionId: 's1', choice: 2, label: 'No' });
+        await expect(run('agent.answer', { choice: 1, worktree: 'busy' })).rejects.toThrow('No agent in "busy" waits');
+        await expect(runAsAgent('agent.answer', { choice: 1, session: 's1' }, '/w/app/login', 's1')).rejects.toThrow('cannot answer its own');
+    });
+
+    it('refuses an answer when the agent shows no choices', async () => {
+        const sessions: TerminalSession[] = [
+            { id: 's1', title: 'Claude Code', cwd: '/w', worktreePath: '/w/app/login', isAgent: true, exited: false, agentState: 'waiting' }
+        ];
+        const { run } = setup({ sessions });
+        await expect(run('agent.answer', { choice: 1, session: 's1' })).rejects.toThrow('does not show a question with choices');
     });
 
     it('runs an automation on the worktree, and refuses a task automation', async () => {

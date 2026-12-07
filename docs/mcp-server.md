@@ -138,7 +138,7 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 | Area | Tools |
 | --- | --- |
 | Projects and worktrees | `project_list`, `worktree_create`, `worktree_remove` |
-| Agents | `agent_list`, `agent_start`, `agent_send`, `agent_wait`, `agent_stop` |
+| Agents | `agent_list`, `agent_start`, `agent_send`, `agent_wait`, `agent_answer`, `agent_stop` |
 | Plans | `plan_list`, `plan_get`, `plan_create`, `plan_update`, `plan_remove`, `plan_approve`, `plan_run`, `plan_pause`, `plan_resume` |
 | Steps of a plan | `plan_step_add`, `plan_step_update`, `plan_step_remove`, `plan_step_move`, `plan_step_continue`, `plan_step_done`, `plan_step_skip` |
 | PR groups | `group_review_get`, `group_review_send`, `group_prompt`, `group_review_comment_edit`, `group_review_comment_remove`, `group_review_clear` |
@@ -170,6 +170,7 @@ arguments of each tool are in the tool list of the server, and in `shipwarden <c
 - `factory_map` shows the stations of each factory and the gaps. `blueprint_apply` with `factory` fills a factory
   with the automations of a blueprint. See [Factories and blueprints](automations.md#factories-and-blueprints).
 - An agent cannot stop its own session with `agent_stop`.
+- An agent cannot answer its own question with `agent_answer`.
 - The window of ShipWarden must be open for the tools that act on agent tabs, worktrees, plans, and the automation
   engine.
 
@@ -184,7 +185,7 @@ task. Link a task to the worktree in ShipWarden first."
   `update_pull_request`, `reply_to_comment`, `open_page`, `click`, `type`, and `start_worker`. **Allow** applies to that tool in that
   worktree until you revoke it. **Deny** applies to that call only.
 - The app tools that change something use the same rule. The app tools that only read need no approval.
-- The app tools that are difficult to undo show a dialog at each call: `worktree_remove`, `agent_stop`, `plan_remove`,
+- The app tools that are difficult to undo show a dialog at each call: `worktree_remove`, `agent_answer`, `agent_stop`, `plan_remove`,
   `automation_remove`, and `pr_merge`. **Allow** applies to that call only.
 - Without an answer in 2 minutes, the dialog closes and the tool call fails with this error: "The user did not approve
   ask_agent in 2 minutes. Tell the user that ShipWarden is waiting for approval, then call the tool again."

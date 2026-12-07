@@ -42,6 +42,7 @@ The CLI has the same actions as the ShipWarden window. Run `shipwarden help` for
 | `shipwarden agent start [--worktree <w>] [--agent <id>] [--prompt <text>] [--wait]` | Starts a new agent tab |
 | `shipwarden agent send <prompt> [--worktree <w>] [--session <id>] [--wait] [--timeout <s>]` | Sends a prompt to an agent. `-` reads the prompt from stdin |
 | `shipwarden agent wait [--worktree <w>] [--timeout <s>]` | Waits until the agents of the worktree finish their turn |
+| `shipwarden agent answer [choice] [--session <s>]` | Selects a choice in the permission prompt or the question of another agent. Without a choice, it gives the list of the choices |
 | `shipwarden agent stop [session] [--worktree <w>]` | Stops an agent and closes its tab |
 | `shipwarden plan list` / `plan get <plan>` | Lists the plans, or shows one plan with its steps |
 | `shipwarden plan create <title> [--steps <json>]` | Creates a draft plan |

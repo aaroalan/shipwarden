@@ -3,6 +3,7 @@
  * The functions of this module use no Electron API. The app, the CLI, and the tests use them.
  */
 
+import type { AgentDialog } from './agent-dialog';
 import { findOp } from './ops';
 import type { PlanEdit } from './plan-edits';
 import type { Plan } from './plans';
@@ -159,6 +160,10 @@ export type CliPageRequest =
     | { action: 'worker.start'; repoPath: string; branch: string; baseRef?: string; agentId: string; model?: string; prompt: string }
     /** Stops the agents of the sessions and closes their tabs. */
     | { action: 'agent.stop'; sessionIds: string[] }
+    /** Reads the dialog that the agent shows now. The result has `dialog`, or no dialog. */
+    | { action: 'agent.dialog'; sessionId: string }
+    /** Selects the choice `choice` in the dialog of the agent. `label` is the label that the main process checked. */
+    | { action: 'agent.answer'; sessionId: string; choice: number; label: string }
     /** Saves a new plan. The main process made it valid. */
     | { action: 'plan.create'; plan: Plan }
     /** Changes a plan in the queue of plan saves of the page. */
@@ -193,6 +198,8 @@ export interface CliPageResult {
     sent?: string[];
     /** The result for each pull request (`group.review.send`, `group.prompt`). Without `error`, the agent got the request. */
     results?: { key: string; error?: string }[];
+    /** The dialog of an agent (`agent.dialog`). */
+    dialog?: AgentDialog;
 }
 
 /** The state of the `shipwarden` link for Settings › Agents. */
