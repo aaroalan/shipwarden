@@ -35,7 +35,7 @@ one command.
 |---|---|
 | App | `status`, `project list` |
 | Worktrees | `worktree list`, `worktree create <branch>`, `worktree remove <worktree>` |
-| Agents | `agent list`, `agent start`, `agent send <prompt>`, `agent wait`, `agent stop [session]` |
+| Agents | `agent list`, `agent start`, `agent send <prompt>`, `agent wait`, `agent answer [choice]`, `agent stop [session]` |
 | Plans | `plan list`, `plan get <plan>`, `plan create <title>`, `plan update <plan>`, `plan remove <plan>`, `plan approve <plan>`, `plan run <plan>`, `plan pause <plan>`, `plan resume <plan>` |
 | Steps of a plan | `plan step add <plan>`, `plan step update <plan> <step>`, `plan step remove <plan> <step>`, `plan step move <plan> <step> --to <n>`, `plan step continue`, `plan step done`, `plan step skip` |
 | PR groups | `group review get <group>`, `group review send <group> [--comments <ids>] [--prompt <text>] [--no-push]`, `group prompt <group> <prompt> [--pull-requests <numbers>] [--no-push]`, `group review comment edit <group> <comment> <body>`, `group review comment remove <group> <comment>`, `group review clear <group>` |
@@ -129,7 +129,7 @@ Without an answer in 2 minutes, the command fails. Outside a worktree, the appro
 - `worktree create` asks for the repository. An automation on a schedule asks for its repository.
 - `task status` uses the approval of the MCP tool `set_task_status`, so one approval covers both. The same is true for
   each command and its MCP tool.
-- The commands that are difficult to undo ask at each call: `worktree remove`, `agent stop`, `plan remove`,
+- The commands that are difficult to undo ask at each call: `worktree remove`, `agent answer`, `agent stop`, `plan remove`,
   `automation remove`, and `pr merge`.
 - The commands that only read ask nothing.
 

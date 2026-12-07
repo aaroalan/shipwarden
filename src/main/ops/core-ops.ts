@@ -1,6 +1,8 @@
 import { basename } from 'path';
+import { choicesText } from '@shared/agent-dialog';
 import { manualTarget } from '@shared/automations';
 import type { CliPageResult, CliResult } from '@shared/cli';
+import type { TerminalSession } from '@shared/terminal';
 import { waitForAgent, waitTimeoutMs } from '../cli/agent-wait';
 import { CliError } from '../cli/cli-server';
 import type { McpWorktree } from '../mcp/tools';
@@ -195,6 +197,39 @@ export const CORE_OPS: Record<string, OpHandler> = {
             now: () => call.now()
         });
         return { message: `${result.title} is ${result.state}.${result.message ? ` ${result.message}` : ''}`, ...result };
+    },
+
+    async 'agent.answer'(call) {
+        const live = (await call.service.sessions()).filter(session => session.isAgent && !session.exited);
+        const sessionId = call.text('session');
+        let session: TerminalSession | undefined;
+        if (sessionId) {
+            session = live.find(item => item.id === sessionId);
+            if (!session) throw new CliError('notFound', `No running agent has the session ID "${sessionId}". Use agent.list to get the sessions.`);
+        } else {
+            const target = await call.target();
+            const waiting = live.filter(item => item.worktreePath === target.path && item.agentState === 'waiting');
+            if (waiting.length === 0) throw new CliError('notFound', `No agent in "${target.name}" waits for an answer.`);
+            if (waiting.length > 1) {
+                throw new CliError(
+                    'badRequest',
+                    `More than one agent in "${target.name}" waits. Give the session: ${waiting.map(item => item.id).join(', ')}.`
+                );
+            }
+            session = waiting[0];
+        }
+        if (call.context.sessionId === session.id) throw new CliError('badRequest', 'An agent cannot answer its own question.');
+        const { dialog } = await call.page({ action: 'agent.dialog', sessionId: session.id });
+        if (!dialog) throw new CliError('badRequest', `${session.title} does not show a question with choices now. Answer it in its terminal.`);
+        const number = call.number('choice');
+        const choice = dialog.choices.find(item => item.number === number);
+        if (!choice) {
+            const asked = dialog.question ? `"${dialog.question}" ` : '';
+            throw new CliError('badRequest', `Give the number of a choice for ${asked}in ${session.title}. The choices are: ${choicesText(dialog)}.`);
+        }
+        await call.approve(`Answer ${dialog.question ? `"${dialog.question}"` : 'the question'} of ${session.title}: ${choice.label}`);
+        const result = await call.page({ action: 'agent.answer', sessionId: session.id, choice: choice.number, label: choice.label });
+        return { ...result, choice: choice.number, label: choice.label };
     },
 
     async 'agent.stop'(call) {

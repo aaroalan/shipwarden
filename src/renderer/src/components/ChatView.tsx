@@ -6,9 +6,11 @@ import { insertDictatedText } from '@shared/dictation';
 import { attachmentKindOf, MAX_DOCUMENTS, truncationNote, unsupportedFileText } from '@shared/documents';
 import type { TerminalSession } from '@shared/terminal';
 import { showsAgentDialog } from '@shared/agent-text';
+import { type AgentDialog, type AgentDialogChoice, agentDialogOf } from '@shared/agent-dialog';
 import { errorText, formatDuration } from '../util';
 import { screenTextOf } from '../app/use-agent-actions';
 import { agentViewStore } from '../terminal/agent-view-store';
+import { answerAgentDialog } from '../terminal/agent-dialog-answer';
 import { useTranscript } from '../terminal/transcript-store';
 import {
     addChatDocument,
@@ -62,8 +64,8 @@ function incomingFiles(files: FileList): IncomingFile[] {
 /** After this time in the state "starting", the chat tells the user that the terminal can show a problem. */
 const SLOW_START_MS = 20_000;
 
-/** How often the chat checks the screen for a question while the agent starts. */
-const START_CHECK_MS = 700;
+/** How often the chat reads the screen for a dialog while the agent starts or waits. */
+const DIALOG_CHECK_MS = 700;
 
 /** The chat stays at the bottom when the user is this close to the bottom (pixels). */
 const STICK_DISTANCE = 48;
@@ -106,28 +108,92 @@ function ToolRow({ item }: { item: ChatToolItem }) {
     );
 }
 
+interface ScreenDialog {
+    /** True while the agent screen shows a question at the start, for example the folder trust question of Claude Code. */
+    startQuestion: boolean;
+    /** The choices of the dialog on the screen, when the chat can read them. */
+    dialog?: AgentDialog;
+}
+
 /**
- * Returns true while the agent screen shows a question at the start, for example the folder trust question of
- * Claude Code. Such a question comes before the first hook, so the chat reads the screen while the agent starts.
+ * Reads the agent screen while the agent starts or waits. A question at the start comes before the first hook, so the
+ * chat reads the screen to find it. While the agent waits, the chat reads the choices of the dialog, so the user can
+ * answer in the chat.
  */
-function useStartQuestion(sessionId: string, starting: boolean): boolean {
-    const [question, setQuestion] = useState(false);
+function useScreenDialog(sessionId: string, starting: boolean, waiting: boolean): ScreenDialog {
+    const [result, setResult] = useState<ScreenDialog>({ startQuestion: false });
     useEffect(() => {
-        setQuestion(false);
-        if (!starting) return;
+        setResult({ startQuestion: false });
+        if (!starting && !waiting) return;
         let current = true;
         const check = async () => {
             const screen = await screenTextOf(sessionId);
-            if (current) setQuestion(screen !== undefined && showsAgentDialog(screen));
+            if (!current) return;
+            const dialog = screen === undefined ? undefined : agentDialogOf(screen);
+            const startQuestion = starting && screen !== undefined && showsAgentDialog(screen);
+            setResult(previous =>
+                previous.startQuestion === startQuestion && sameDialog(previous.dialog, dialog) ? previous : { startQuestion, ...(dialog ? { dialog } : {}) }
+            );
         };
         void check();
-        const timer = setInterval(() => void check(), START_CHECK_MS);
+        const timer = setInterval(() => void check(), DIALOG_CHECK_MS);
         return () => {
             current = false;
             clearInterval(timer);
         };
-    }, [sessionId, starting]);
-    return question;
+    }, [sessionId, starting, waiting]);
+    return result;
+}
+
+function sameDialog(a: AgentDialog | undefined, b: AgentDialog | undefined): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The choices of the dialog of the agent. A click selects the choice in the terminal and presses Enter. The list stays
+ * disabled after the answer until the agent closes the dialog.
+ */
+function DialogChoices({ sessionId, dialog }: { sessionId: string; dialog: AgentDialog }) {
+    const [answering, setAnswering] = useState<number>();
+    const [error, setError] = useState<string>();
+    const key = JSON.stringify(dialog.choices);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: A new dialog has new choices.
+    useEffect(() => {
+        setAnswering(undefined);
+        setError(undefined);
+    }, [key]);
+    const answer = async (choice: AgentDialogChoice) => {
+        setAnswering(choice.number);
+        setError(undefined);
+        try {
+            await answerAgentDialog(sessionId, choice.number, choice.label);
+        } catch (err) {
+            setAnswering(undefined);
+            setError(errorText(err));
+        }
+    };
+    return (
+        <>
+            {/* biome-ignore lint/a11y/noRedundantRoles: Safari removes the list role when the list has no bullets. */}
+            <ul className="chat-choices" role="list" aria-label="Answers">
+                {dialog.choices.map(choice => (
+                    <li key={choice.number}>
+                        <button
+                            type="button"
+                            className={cx('chat-choice', answering === choice.number && 'answering')}
+                            disabled={answering !== undefined}
+                            onClick={() => void answer(choice)}
+                        >
+                            <span className="chat-choice-number">{choice.number}</span>
+                            <span className="chat-choice-label">{choice.label}</span>
+                            {answering === choice.number && <LoaderCircle size={12} strokeWidth={2} className="spin" aria-label="Answering" />}
+                        </button>
+                    </li>
+                ))}
+            </ul>
+            {error && <p className="chat-choices-error">{error}</p>}
+        </>
+    );
 }
 
 /** A prompt of the user: its images, then its text. */
@@ -183,9 +249,9 @@ export function ChatView({ session, focused = true }: Props) {
     const state = session.agentState;
     const starting = state === 'starting';
     const working = state === 'working';
-    const startQuestion = useStartQuestion(session.id, starting);
+    const { startQuestion, dialog } = useScreenDialog(session.id, starting, state === 'waiting');
     const [slowStart, setSlowStart] = useState(false);
-    /** The agent waits for an answer that the chat cannot give: a permission, or a question at the start. */
+    /** The agent waits for an answer in a dialog: a permission, or a question. The chat can answer when it reads the choices. */
     const waiting = state === 'waiting' || startQuestion;
     /** The agent can take a prompt now. While it starts or works, a new prompt goes in the queue. */
     const ready = !waiting && !starting && !working;
@@ -459,19 +525,24 @@ export function ChatView({ session, focused = true }: Props) {
                 )}
             </div>
             {waiting && (
-                <div className="chat-waiting" role="alert">
-                    <CircleAlert size={14} strokeWidth={1.8} className="chat-waiting-icon" />
-                    <span className="chat-waiting-text">
-                        {startQuestion ? `${agentName} is asking a question before it starts.` : (session.agentMessage ?? 'The agent needs your input.')}
-                    </span>
-                    <Button
-                        size="sm"
-                        variant="primary"
-                        icon={<SquareTerminal size={13} strokeWidth={1.8} />}
-                        onClick={() => agentViewStore.set(session.id, 'answer')}
-                    >
-                        Answer
-                    </Button>
+                <div className={cx('chat-waiting', dialog && 'with-choices')} role="alert">
+                    <div className="chat-waiting-row">
+                        <CircleAlert size={14} strokeWidth={1.8} className="chat-waiting-icon" />
+                        <span className="chat-waiting-text">
+                            {startQuestion
+                                ? `${agentName} is asking a question before it starts.`
+                                : (dialog?.question ?? session.agentMessage ?? 'The agent needs your input.')}
+                        </span>
+                        <Button
+                            size="sm"
+                            variant={dialog ? 'secondary' : 'primary'}
+                            icon={<SquareTerminal size={13} strokeWidth={1.8} />}
+                            onClick={() => agentViewStore.set(session.id, 'answer')}
+                        >
+                            {dialog ? 'Terminal' : 'Answer'}
+                        </Button>
+                    </div>
+                    {dialog && <DialogChoices sessionId={session.id} dialog={dialog} />}
                 </div>
             )}
             {starting && slowStart && !waiting && (
@@ -590,7 +661,9 @@ export function ChatView({ session, focused = true }: Props) {
                     disabled={waiting}
                     placeholder={
                         waiting
-                            ? 'Answer the agent in the terminal first.'
+                            ? dialog
+                                ? 'Answer the agent above first.'
+                                : 'Answer the agent in the terminal first.'
                             : starting || working
                               ? 'Write a prompt. It waits in the queue until the agent is ready.'
                               : 'Write a prompt. Press Shift+Enter for a new line.'

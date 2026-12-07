@@ -9,6 +9,7 @@ import { taskPrompt } from '@shared/tasks';
 import type { TerminalSession } from '@shared/terminal';
 import type { CreatedWorktree, Worktree } from '@shared/worktrees';
 import { automationListQuery } from '../automations/automation-queries';
+import { answerAgentDialog, readAgentDialog } from '../terminal/agent-dialog-answer';
 import { automationEngine } from '../automations/engine';
 import { branchSummariesQuery } from '../github/use-branch-status';
 import { clearGroupReview, editGroupReviewComment, loadGroups, sendGroupReviewComments, sendToGroupAgents } from '../github/pr-group-store';
@@ -114,6 +115,14 @@ export async function runCliRequest(
             return startWorker(request, actions, latest);
         case 'agent.stop':
             return stopAgents(request.sessionIds, actions);
+        case 'agent.dialog': {
+            const dialog = await readAgentDialog(request.sessionId);
+            return dialog ? { message: dialog.question ?? 'The agent shows a question.', dialog } : { message: 'The agent does not show a question now.' };
+        }
+        case 'agent.answer': {
+            const choice = await answerAgentDialog(request.sessionId, request.choice, request.label);
+            return { message: `Selected "${choice.label}".`, sessionId: request.sessionId };
+        }
         case 'plan.create':
         case 'plan.edit':
         case 'plan.remove':

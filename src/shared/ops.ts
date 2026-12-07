@@ -232,6 +232,18 @@ export const OPS: readonly OpSpec[] = [
         params: [WORKTREE, TIMEOUT]
     },
     {
+        name: 'agent.answer',
+        title: 'Answer the question of an agent',
+        description:
+            'Selects a choice in the dialog of an agent, for example a permission prompt or a question. Without the choice, the operation fails and gives the list of the choices.',
+        kind: 'confirm',
+        params: [
+            { name: 'choice', type: 'number', positional: true, description: 'The number of the choice. 1 is the first choice.' },
+            { name: 'session', type: 'string', description: 'The ID of the agent session, from agent.list. Without it, the agent of the worktree that waits.' },
+            WORKTREE
+        ]
+    },
+    {
         name: 'agent.stop',
         title: 'Stop an agent',
         description: 'Stops an agent and closes its tab. Give the session, or the worktree to stop all its agents.',
