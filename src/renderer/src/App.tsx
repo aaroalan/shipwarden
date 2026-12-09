@@ -103,6 +103,7 @@ import { CodeFolderContext, type CodeFolderState } from './components/code-folde
 import { requestSidebarFocus } from './sidebar-focus';
 import { useBrowserStates } from './browser/browser-store';
 import { openLink } from './links';
+import { setFileOpener } from './file-links';
 import { errorText } from './util';
 import { BLANK_PAGE } from '@shared/browser';
 import { worktreeLabel, type Worktree } from '@shared/worktrees';
@@ -1088,6 +1089,8 @@ export function App() {
         lspBridge.setRoots(worktrees.map(worktree => worktree.path));
     }, [worktrees]);
     lspBridge.setOpener((root, path, line, column) => openFile(path, line, column, root));
+    // A click on a file path in the agent output opens the file. See file-links.ts.
+    useEffect(() => setFileOpener((root, path, line, column) => openFile(path, line, column, root)));
 
     /** The data of the selected worktree for the tab titles and icons. */
     const tabContext = { selectedPath: workspacePath, sessions: worktreeSessions, extras: worktreeExtras, dirtyFiles: tabs.dirtyFiles, browserStates };

@@ -1166,6 +1166,12 @@ The user guide is in [cli.md](cli.md).
   and a plain click outside the terminal, open the default browser. In the terminal, a plain click does nothing.
   ghostty-web 0.4 does not give the modifier keys to `window.open`, so `TerminalPool` wraps the link providers of
   the terminal.
+- File links: a click on a file path in the output of a worktree terminal or in the agent chat opens the file in a
+  file tab, at the line of the path (":12", ":12:5" or "#L12"). `findFilePaths` (`shared/file-paths.ts`) finds the
+  paths, and `file-links.ts` (renderer) checks with `files:info` that the file is in the worktree. The result of a
+  check stays valid for a few seconds. A click that ends a text selection does not open the file. The terminal gets its own link provider (`terminal/file-link-provider.ts`).
+  The chat reads the text under the pointer with `caretPositionFromPoint`. Opening a tab is view state, so it has no
+  operation in `ops.ts`.
 - Keys in a page: the workspace keys and the app keys work. ⌘R loads the page again, ⌘L selects the address bar and
   ⌥⌘I opens the developer tools of the page.
 - Element picker: the "Pick element" button calls `browser:pickElement`. `BrowserViews.pickElement` runs

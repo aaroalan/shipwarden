@@ -3,6 +3,7 @@ import { findKeybind } from '@shared/keybinds';
 import { BACK_TAB, CTRL_V, isClearKey, isCtrlV, isImageOnlyPaste, isShiftTab } from '@shared/shortcuts';
 import type { TerminalSession, TerminalSettings } from '@shared/terminal';
 import { loadGhostty, prepareFonts } from './ghostty';
+import { fileLinkProvider } from './file-link-provider';
 import { HyperlinkFilter } from './hyperlinks';
 import { addLineSelection, scrollbackLength, selectCells, terminalRows } from './line-select';
 import { pauseRendering, resumeRendering } from './render-loop';
@@ -373,6 +374,8 @@ export class TerminalPool {
             links: new HyperlinkFilter(),
             redrawAfterReplay: false
         };
+        // Register after routeLinkClicks: that function changes only the providers that the terminal has now.
+        terminal.registerLinkProvider(fileLinkProvider(terminal, () => entry.session));
         this.entries.set(session.id, entry);
         this.hosts.set(host, terminal);
         this.visibility.observe(host);
