@@ -284,6 +284,18 @@ the list above. VS Code, its forks, and Zed open the worktree and the file in on
 worktree as a project, and then the file in it. A file tab of the Terminal view opens the worktree that contains the
 file.
 
+### Preview tabs
+
+Turn on Settings › Appearance › Tabs › **Open files in a preview tab** to keep the tab strip short. The setting is off
+by default.
+
+- A single click on a file in the file explorer, or on a change in the Changes tab, opens it in the preview tab of the
+  worktree. The title of the preview tab is in italics.
+- The next single click replaces the preview tab. Files and changes use the same preview tab.
+- A double click on the file or the change opens a normal tab. A double click on the preview tab, an edit of the file,
+  or a split also makes it a normal tab.
+- After a restart, the preview tab is a normal tab.
+
 ### Voice input
 
 Dictate a prompt to an agent. ShipWarden uses the speech recognition of macOS on your Mac only. No audio leaves the Mac.
