@@ -15,6 +15,7 @@ import { CheckpointsPanel } from '../checkpoints/CheckpointsPanel';
 import { ScreenshotsPanel } from '../screenshots/ScreenshotsPanel';
 import type { ScreenshotSettings } from '@shared/screenshots';
 import { moveTabFocus } from '../tablist';
+import type { OpenMode } from '../app/tabs';
 
 export type PanelTab = 'files' | 'changes' | 'pr' | 'checks' | 'pipelines' | 'processes' | 'checkpoints' | 'screenshots';
 const TAB_STORAGE_KEY = 'shipwarden.rightPanelTab';
@@ -29,7 +30,7 @@ interface Props {
     onSelectTab(tab: PanelTab): void;
     activeFile?: string;
     github: BranchStatusState;
-    onOpenFile(path: string, line?: number): void;
+    onOpenFile(path: string, line?: number, mode?: OpenMode): void;
     /** The explorer renamed or moved a file or a folder. */
     onFileMoved?(from: string, to: string): void;
     /** The explorer moved files or folders to the Trash. */
@@ -39,7 +40,7 @@ interface Props {
     onSendLogToAgent(check: CheckRun): void;
     onSendChecksToAgent(checks: CheckRun[]): void;
     onShowTerminal(sessionId: string): void;
-    onOpenChange(change: FileChange, side: ChangeSide): void;
+    onOpenChange(change: FileChange, side: ChangeSide, mode?: OpenMode): void;
     onOpenAllChanges(): void;
     /** Opens the pull request of the branch in the Review view. Without it, the PR tab has no "Open in Review" button. */
     onOpenInReview?(repo: RepoRef, pr: PullRequest): void;
@@ -195,7 +196,7 @@ export function RightPanel(props: Props) {
                     onReload={() => git.reload(true)}
                     onOpenChange={props.onOpenChange}
                     onOpenAllChanges={props.onOpenAllChanges}
-                    onOpenFile={path => props.onOpenFile(path)}
+                    onOpenFile={(path, mode) => props.onOpenFile(path, undefined, mode)}
                     onSendToAgent={props.onSendToAgent}
                 />
             )}

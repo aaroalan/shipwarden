@@ -32,6 +32,7 @@ import {
     isStripItemActive,
     isTabSelectAction,
     pickActiveTab,
+    replaceEntry,
     stripEntries,
     stripItemsOf,
     stripTargetIndex,
@@ -40,6 +41,7 @@ import {
     worktreeTabKeys,
     type CloseRange,
     type ExtraTab,
+    type OpenMode,
     type TabKey
 } from './tabs';
 import { errorText } from './worktree-edits';
@@ -64,13 +66,27 @@ interface Options {
     sessions: TerminalSession[];
     setSessions: Dispatch<SetStateAction<TerminalSession[]>>;
     setError: (error: string | undefined) => void;
+    /** True when a single click opens a file or a change in the preview tab of the worktree (a setting). */
+    previewTabs: boolean;
+}
+
+/** The file of a file tab ("f:<path>"). Undefined for other tabs. */
+const filePath = (key: TabKey | undefined): string | undefined => (key?.startsWith('f:') ? key.slice(2) : undefined);
+const identity = (entry: string) => entry;
+
+/** Removes the preview tab of the worktree when it is `key`. */
+function withoutPreview(map: Record<string, TabKey>, root: string, key: TabKey): Record<string, TabKey> {
+    if (map[root] !== key) return map;
+    const next = { ...map };
+    delete next[root];
+    return next;
 }
 
 /**
  * The tabs and the split panes of each worktree, and the actions that open, close and move them.
  * The values for the selected worktree come first: its tabs, its active tab and the panes of the active tab.
  */
-export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setSessions, setError }: Options) {
+export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setSessions, setError, previewTabs }: Options) {
     /** The open files of each worktree, as paths relative to the worktree. */
     const [openFiles, setOpenFiles] = useState<Record<string, string[]>>({});
     /** The active tab of each worktree. */
@@ -91,6 +107,19 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
     const [focusRequest, setFocusRequest] = useState<{ root: string; path: string; nonce: number }>();
     /** The diff and log tabs of each worktree. */
     const [extraTabs, setExtraTabs] = useState<Record<string, ExtraTab[]>>({});
+    /**
+     * The preview tab of each worktree: a file or a change that a single click opened. The next single click replaces
+     * it. ShipWarden does not save it, so after a restart it is a normal tab.
+     */
+    const [previews, setPreviews] = useState<Record<string, TabKey>>({});
+
+    /** Makes the tab a normal tab when it is the preview tab of the worktree. */
+    const keepTab = (root: string, key: TabKey) => setPreviews(map => withoutPreview(map, root, key));
+
+    // When the setting goes off, all preview tabs become normal tabs.
+    useEffect(() => {
+        if (!previewTabs) setPreviews(map => (Object.keys(map).length > 0 ? {} : map));
+    }, [previewTabs]);
 
     useEffect(
         () =>
@@ -104,6 +133,8 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
                     }
                     return next;
                 });
+                // An edit keeps the tab open.
+                if (dirty) setPreviews(map => withoutPreview(map, root, `f:${path}`));
             }),
         []
     );
@@ -128,6 +159,8 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
     const layout = useMemo(() => activeLayout(groups, activeTab), [groups, activeTab]);
     const split = !!layout && layout.root.kind === 'split';
     const activeFile = activeTab?.startsWith('f:') ? activeTab.slice(2) : undefined;
+    /** The preview tab of the selected worktree. */
+    const previewTab = selectedPath ? previews[selectedPath] : undefined;
     const stripItems = stripItemsOf(tabKeys, groups, activeTab);
 
     // A new active tab can be outside the visible part of the tab strip.
@@ -146,16 +179,53 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
             extraTabs[path] ?? []
         );
 
-    const openExtra = (root: string, tab: ExtraTab) => {
-        setExtraTabs(map => ({ ...map, [root]: upsertTab(map[root] ?? [], tab) }));
+    /** True when the tab opens as the preview tab: the setting is on, the call asks for it, and the tab is not open yet. */
+    const opensAsPreview = (root: string, key: TabKey, mode: OpenMode) => {
+        if (mode !== 'preview' || !previewTabs) return false;
+        const path = filePath(key);
+        const open = path !== undefined ? (openFiles[root] ?? []).includes(path) : (extraTabs[root] ?? []).some(item => item.key === key);
+        return !open;
+    };
+
+    /**
+     * Opens a tab as the preview tab of the worktree. The new tab gets the place of the old preview tab, and the old
+     * preview tab closes. A preview file with unsaved changes does not close: it stays open as a normal tab.
+     */
+    const openPreview = (root: string, next: TabKey | ExtraTab) => {
+        const newKey = typeof next === 'string' ? next : next.key;
+        const newExtra = typeof next === 'string' ? undefined : next;
+        const current = previews[root];
+        const currentFile = filePath(current);
+        // An edit makes the preview a normal tab, so a dirty preview is rare. Do not close it: its changes would be lost.
+        const old = currentFile !== undefined && documents.isDirty(root, currentFile) ? undefined : current;
+        const oldFile = filePath(old);
+        const oldExtra = oldFile === undefined ? old : undefined;
+        setOpenFiles(map => ({ ...map, [root]: replaceEntry(map[root] ?? [], identity, oldFile, filePath(newKey)) }));
+        setExtraTabs(map => ({ ...map, [root]: replaceEntry(map[root] ?? [], item => item.key, oldExtra, newExtra) }));
+        setTabOrders(map => (map[root] ? { ...map, [root]: replaceEntry(map[root], identity, old, newKey) } : map));
+        if (oldFile !== undefined) {
+            documents.close(root, oldFile);
+            editorPositions.forget(root, oldFile);
+        }
+        setPreviews(map => ({ ...map, [root]: newKey }));
+    };
+
+    const openExtra = (root: string, tab: ExtraTab, mode: OpenMode = 'keep') => {
+        if (opensAsPreview(root, tab.key, mode)) {
+            openPreview(root, tab);
+        } else {
+            setExtraTabs(map => ({ ...map, [root]: upsertTab(map[root] ?? [], tab) }));
+        }
+        if (mode === 'keep') keepTab(root, tab.key);
         setActiveTabs(map => ({ ...map, [root]: tab.key }));
     };
 
     const closeExtra = (root: string, key: TabKey) => {
         setExtraTabs(map => ({ ...map, [root]: (map[root] ?? []).filter(item => item.key !== key) }));
+        keepTab(root, key);
     };
 
-    const openFile = (path: string, line?: number, column?: number, inRoot?: string) => {
+    const openFile = (path: string, line?: number, column?: number, inRoot?: string, mode: OpenMode = 'keep') => {
         const root = inRoot ?? selectedPath;
         if (!root) {
             return;
@@ -163,10 +233,15 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
         if (root !== selectedPath) {
             setSelectedPath(root);
         }
-        setOpenFiles(map => {
-            const list = map[root] ?? [];
-            return list.includes(path) ? map : { ...map, [root]: [...list, path] };
-        });
+        if (opensAsPreview(root, `f:${path}`, mode)) {
+            openPreview(root, `f:${path}`);
+        } else {
+            setOpenFiles(map => {
+                const list = map[root] ?? [];
+                return list.includes(path) ? map : { ...map, [root]: [...list, path] };
+            });
+        }
+        if (mode === 'keep') keepTab(root, `f:${path}`);
         activate(root, `f:${path}`);
         setFocusRequest({ root, path, nonce: Date.now() });
         if (line) {
@@ -194,6 +269,7 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
             return next;
         });
         setOpenFiles(map => ({ ...map, [root]: (map[root] ?? []).filter(item => item !== path) }));
+        keepTab(root, `f:${path}`);
     };
 
     /** Moves the open tabs of a renamed or moved file or folder to the new paths. */
@@ -207,6 +283,7 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
         setOpenFiles(map => ({ ...map, [root]: (map[root] ?? []).map(path => (isSameOrInside(from, path) ? target(path) : path)) }));
         setActiveTabs(map => (map[root] ? { ...map, [root]: tabKey(map[root]) } : map));
         setTabOrders(map => (map[root] ? { ...map, [root]: map[root].map(tabKey) } : map));
+        setPreviews(map => (map[root] ? { ...map, [root]: tabKey(map[root]) } : map));
         setDirtyFiles(set => {
             const next = new Set(set);
             moved.forEach(path => next.delete(fileKey(root, path)));
@@ -243,6 +320,8 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
     const commitGroup = (anchor: TabKey, next: PaneLayout | undefined) => {
         if (!selectedPath) return;
         setPanes(map => withGroup(map, selectedPath, anchor, next));
+        // A tab in a split is a normal tab. A preview tab must not change under a pane.
+        if (next?.root.kind === 'split') leaves(next.root).forEach(leaf => keepTab(selectedPath, leaf.tab));
         const tab = next && focusedTab(next);
         if (tab) setActiveTabs(map => ({ ...map, [selectedPath]: tab }));
     };
@@ -479,6 +558,8 @@ export function useWorkspaceTabs({ selectedPath, setSelectedPath, sessions, setS
         layout,
         split,
         activeFile,
+        previewTab,
+        keepTab,
         stripItems,
         activate,
         tabKeysOf,

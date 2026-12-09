@@ -11,6 +11,7 @@ import { showContextMenu, type ContextMenuItem } from './ContextMenu';
 import { cachedExternalEditor, openInEditorLabel, openInExternalEditor } from '../files/external-editor';
 import { pluralize } from '@shared/format';
 import { Count, IconButton, Input, inputClass, RefreshButton, SkeletonRows } from './ui';
+import type { OpenMode } from '../app/tabs';
 
 type Mode = 'names' | 'contents';
 
@@ -21,7 +22,8 @@ interface Props {
     root: string;
     /** The relative path of the file in the active editor tab. The explorer highlights it. */
     activePath?: string;
-    onOpenFile(path: string, line?: number): void;
+    /** Opens a file. A single click on a file of the tree gives "preview", and a double click gives "keep". */
+    onOpenFile(path: string, line?: number, mode?: OpenMode): void;
     /** The name in the header. The default is the folder name of the root. */
     title?: string;
     /** The explorer renamed or moved a file or a folder. */
@@ -788,8 +790,11 @@ export function FileExplorer({ root, activePath, onOpenFile, title, onMoved, onD
                                 if (entry.isDirectory) {
                                     setFolderOpen(entry.path);
                                 } else {
-                                    onOpenFile(entry.path);
+                                    onOpenFile(entry.path, undefined, 'preview');
                                 }
+                            }}
+                            onDoubleClick={() => {
+                                if (!entry.isDirectory) onOpenFile(entry.path, undefined, 'keep');
                             }}
                         >
                             <span className={`tree-chevron${open ? ' open' : ''}`}>

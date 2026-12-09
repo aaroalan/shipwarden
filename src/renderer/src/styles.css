@@ -558,6 +558,11 @@ button {
     text-decoration: line-through;
 }
 
+/* The preview tab: the next single click on a file or a change replaces it. */
+.tab.preview .tab-title {
+    font-style: italic;
+}
+
 .tab-icon {
     flex-shrink: 0;
     color: var(--muted);

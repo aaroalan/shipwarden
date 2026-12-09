@@ -112,7 +112,7 @@ import { PaneTree } from './app/PaneTree';
 import { TabStrip } from './app/TabStrip';
 import { tabInfo } from './app/tab-info';
 import { renderTabView } from './app/tab-view';
-import type { CloseRange, StripItem, TabKey } from './app/tabs';
+import type { CloseRange, OpenMode, StripItem, TabKey } from './app/tabs';
 import { useAgentActions } from './app/use-agent-actions';
 import { useBrowserTabs } from './app/use-browser-tabs';
 import { useNavHistory } from './app/use-nav-history';
@@ -245,7 +245,7 @@ export function App() {
         [homeFolder]
     );
 
-    const tabs = useWorkspaceTabs({ selectedPath: workspacePath, setSelectedPath, sessions, setSessions, setError });
+    const tabs = useWorkspaceTabs({ selectedPath: workspacePath, setSelectedPath, sessions, setSessions, setError, previewTabs: appSettings.previewTabs });
     const { activeTab, layout, worktreeSessions, worktreeExtras, activate, openExtra, openFile } = tabs;
     const project = useProjects({
         selectedPath,
@@ -809,15 +809,16 @@ export function App() {
     const latestPullRequest = (pr: PullRequest) => (github.status?.pullRequest?.number === pr.number ? github.status.pullRequest : pr);
 
     /** Opens a tab of the selected worktree: a pull request diff, a local change, all local changes or a CI log. */
-    const openExtraHere = (tab: Parameters<typeof openExtra>[1]) => {
+    const openExtraHere = (tab: Parameters<typeof openExtra>[1], mode?: OpenMode) => {
         if (selectedPath) {
-            openExtra(selectedPath, tab);
+            openExtra(selectedPath, tab, mode);
         }
     };
     const openDiff = (pr: PullRequest, file: PullRequestFile, line?: number) =>
         openExtraHere({ key: `d:${file.path}`, kind: 'diff', pr, file, line, nonce: Date.now() });
     /** Opens the diff of a local change: staged (HEAD and the index) or unstaged (the index and the working file). */
-    const openChange = (change: FileChange, side: ChangeSide) => openExtraHere({ key: `c:${side}:${change.path}`, kind: 'change', change, side });
+    const openChange = (change: FileChange, side: ChangeSide, mode?: OpenMode) =>
+        openExtraHere({ key: `c:${side}:${change.path}`, kind: 'change', change, side }, mode);
     /** Opens one tab with the diffs of all local changes of the selected worktree. */
     const openAllChanges = () => openExtraHere({ key: 'c:all', kind: 'changes' });
 
@@ -1527,6 +1528,8 @@ export function App() {
                                     <TabStrip
                                         items={tabs.stripItems}
                                         activeTab={activeTab}
+                                        previewTab={tabs.previewTab}
+                                        onKeep={key => workspacePath && tabs.keepTab(workspacePath, key)}
                                         info={key => tabInfo(key, tabContext)}
                                         onSelect={key => workspacePath && activate(workspacePath, key)}
                                         onMove={tabs.moveStripItem}
@@ -1730,7 +1733,7 @@ export function App() {
                                     onSelectTab={selectPanelTab}
                                     activeFile={tabs.activeFile}
                                     github={github}
-                                    onOpenFile={(path, line) => openFile(path, line)}
+                                    onOpenFile={(path, line, mode) => openFile(path, line, undefined, undefined, mode)}
                                     onFileMoved={(from, to) => tabs.filesMoved(selectedPath, from, to)}
                                     onFilesDeleted={paths => tabs.filesDeleted(selectedPath, paths)}
                                     onOpenDiff={openDiff}
