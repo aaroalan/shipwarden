@@ -28,6 +28,7 @@ import {
     settleSentPrompts,
     useChatInput
 } from '../terminal/chat-input-store';
+import { useChatFileLinks } from './chat-file-links';
 import { useDomFind } from './dom-find';
 import { cx } from './ui/cx';
 import { Button, IconButton } from './ui';
@@ -451,6 +452,7 @@ export function ChatView({ session, focused = true }: Props) {
     // Claude Code and Codex stop the turn at the Escape key.
     const stop = () => api.terminals.write(session.id, '\x1b');
 
+    const fileLinks = useChatFileLinks(session);
     const groups = groupItems(transcript.items);
     const empty = !transcript.loading && transcript.items.length === 0 && !pending;
     const sendError = input.error;
@@ -470,8 +472,11 @@ export function ChatView({ session, focused = true }: Props) {
         >
             {findBar}
             <div
-                className="chat-list"
+                className={cx('chat-list', fileLinks.hovering && 'file-link-hover')}
                 ref={listRef}
+                onClick={fileLinks.onClick}
+                onMouseMove={fileLinks.onMouseMove}
+                onMouseLeave={fileLinks.onMouseLeave}
                 onScroll={event => {
                     const list = event.currentTarget;
                     stick.current = list.scrollHeight - list.scrollTop - list.clientHeight < STICK_DISTANCE;

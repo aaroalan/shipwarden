@@ -769,6 +769,16 @@ button {
     color: var(--bg);
 }
 
+/* The file path under the pointer in the chat (chat-file-links.ts). A click opens the file. */
+::highlight(file-link) {
+    color: var(--accent);
+    text-decoration: underline;
+}
+
+.chat-list.file-link-hover {
+    cursor: pointer;
+}
+
 /* An agent tab as a chat (ChatView.tsx): the messages, a bar when the agent waits, and the prompt field. */
 .chat-view {
     position: absolute;
