@@ -8,6 +8,10 @@ import { Count } from '../components/ui';
 interface Props {
     items: StripItem[];
     activeTab: TabKey | undefined;
+    /** The preview tab of the worktree. Its title is in italics. The next single click on a file or a change replaces it. */
+    previewTab?: TabKey;
+    /** Makes the preview tab a normal tab (a double click on the tab). */
+    onKeep?: (key: TabKey) => void;
     info: (key: TabKey) => TabInfo;
     onSelect: (key: TabKey) => void;
     /** Moves the entry at `index` one step to the left (-1) or to the right (1). */
@@ -21,7 +25,20 @@ interface Props {
 }
 
 /** The tab strip of the worktree view. A split tab shows the number of its panes. */
-export function TabStrip({ items, activeTab, info, onSelect, onMove, onCloseTab, onCloseGroup, onDragStart, onDragEnd, onContextMenu }: Props) {
+export function TabStrip({
+    items,
+    activeTab,
+    previewTab,
+    onKeep,
+    info,
+    onSelect,
+    onMove,
+    onCloseTab,
+    onCloseGroup,
+    onDragStart,
+    onDragEnd,
+    onContextMenu
+}: Props) {
     /**
      * The keys of a tab in the tab strip. ← and → move the focus to the previous or the next tab. Enter and Space select
      * the tab. ⌃⇧← and ⌃⇧→ move the tab.
@@ -68,21 +85,25 @@ export function TabStrip({ items, activeTab, info, onSelect, onMove, onCloseTab,
                 const tab = info(key);
                 const count = group ? leaves(group.root).length : 1;
                 const active = isStripItemActive(item, activeTab);
+                const preview = !group && key === previewTab;
                 return (
                     <div
                         key={group ? group.root.id : key}
-                        className={`tab${active ? ' active' : ''}${tab.dirty ? ' dirty' : ''}${tab.exited ? ' exited' : ''}${group ? ' split-tab' : ''}`}
+                        className={`tab${active ? ' active' : ''}${tab.dirty ? ' dirty' : ''}${tab.exited ? ' exited' : ''}${group ? ' split-tab' : ''}${preview ? ' preview' : ''}`}
                         title={
                             group
                                 ? `${count} panes: ${leaves(group.root)
                                       .map(leaf => info(leaf.tab).title)
                                       .join(', ')}`
-                                : tab.tooltip
+                                : preview
+                                  ? `${tab.tooltip ?? tab.title}\nPreview tab. Double-click to keep it open.`
+                                  : tab.tooltip
                         }
                         role="tab"
                         aria-selected={active}
                         tabIndex={active ? 0 : -1}
                         onClick={() => onSelect(key)}
+                        onDoubleClick={() => preview && onKeep?.(key)}
                         onContextMenu={event => {
                             if (!onContextMenu) return;
                             event.preventDefault();

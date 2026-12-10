@@ -22,6 +22,7 @@ import { gitChanged } from '../git/git-store';
 import { confirmDialog } from './ConfirmDialog';
 import { errorText } from '../util';
 import { itemKeys, moveListFocus } from '../keyboard/list-nav';
+import type { OpenMode } from '../app/tabs';
 import { pluralize } from '@shared/format';
 import { Button, Checkbox, Count, IconButton, RefreshButton, SkeletonRows, SplitButton, SplitSelectButton, TextArea, type SplitSelectOption } from './ui';
 import { DraftButton } from './DraftButton';
@@ -45,11 +46,11 @@ interface Props {
     onReload(): void;
     /** True while a load from `onReload` is running. The Refresh icon turns. */
     refreshing?: boolean;
-    /** Opens the diff of a file in a tab. */
-    onOpenChange(change: FileChange, side: ChangeSide): void;
+    /** Opens the diff of a change. A single click on a row gives "preview", and a double click gives "keep". */
+    onOpenChange(change: FileChange, side: ChangeSide, mode?: OpenMode): void;
     /** Opens one tab with the diffs of all changed files. */
     onOpenAllChanges(): void;
-    onOpenFile(path: string): void;
+    onOpenFile(path: string, mode?: OpenMode): void;
     /** Sends a prompt to the agent of the worktree. Without it, a rebase conflict has no "Send to agent" button. */
     onSendToAgent?(prompt: string): void;
 }
@@ -323,7 +324,7 @@ export function ChangesPanel({
 
     const row = (change: FileChange, side: ChangeSide | 'conflict') => {
         const inIndex = side === 'staged';
-        const open = () => onOpenChange(change, side === 'conflict' ? 'unstaged' : side);
+        const open = (mode: OpenMode) => onOpenChange(change, side === 'conflict' ? 'unstaged' : side, mode);
         return (
             <div
                 key={`${side}:${change.path}`}
@@ -333,15 +334,22 @@ export function ChangesPanel({
                 role="button"
                 aria-label={change.path}
                 data-nav-item
-                onClick={open}
-                onKeyDown={itemKeys(open)}
+                onClick={() => open('preview')}
+                onDoubleClick={() => open('keep')}
+                onKeyDown={itemKeys(() => open('keep'))}
             >
                 <span className={`change-letter ${change.kind}`}>{changeLetter(change.kind)}</span>
                 <span className={`change-name${change.kind === 'deleted' ? ' deleted' : ''}`}>{baseName(change.path)}</span>
                 <span className="change-dir">{parentPath(change.path)}</span>
-                <span className="change-actions" onClick={event => event.stopPropagation()}>
+                <span className="change-actions" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
                     {change.kind !== 'deleted' && (
-                        <IconButton size="sm" icon={<FileText size={13} strokeWidth={1.7} />} label="Open the file" onClick={() => onOpenFile(change.path)} />
+                        <IconButton
+                            size="sm"
+                            icon={<FileText size={13} strokeWidth={1.7} />}
+                            label="Open the file"
+                            onClick={() => onOpenFile(change.path, 'preview')}
+                            onDoubleClick={() => onOpenFile(change.path, 'keep')}
+                        />
                     )}
                     {side === 'unstaged' && (
                         <IconButton

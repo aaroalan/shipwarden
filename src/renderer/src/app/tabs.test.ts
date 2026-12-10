@@ -10,6 +10,7 @@ import {
     keepOpenFileTabs,
     nearestSide,
     pickActiveTab,
+    replaceEntry,
     stripEntries,
     stripItemsOf,
     stripTargetIndex,
@@ -149,6 +150,40 @@ describe('upsertTab', () => {
         expect(next).toHaveLength(2);
         expect(next[0]).not.toBe(list[0]);
         expect(next[1]).toBe(list[1]);
+    });
+});
+
+describe('replaceEntry', () => {
+    const same = (entry: string) => entry;
+    const keyOf = (tab: ExtraTab) => tab.key;
+
+    it('puts the new entry in the place of the old entry', () => {
+        expect(replaceEntry(['a', 'b', 'c'], same, 'b', 'd')).toEqual(['a', 'd', 'c']);
+    });
+
+    it('adds the new entry at the end without the old entry', () => {
+        expect(replaceEntry(['a'], same, undefined, 'b')).toEqual(['a', 'b']);
+        expect(replaceEntry(['a'], same, 'gone', 'b')).toEqual(['a', 'b']);
+    });
+
+    it('only removes the old entry without a new entry', () => {
+        expect(replaceEntry(['a', 'b'], same, 'a', undefined)).toEqual(['b']);
+    });
+
+    it('does not add a second entry with the same key', () => {
+        expect(replaceEntry(['a', 'b'], same, 'b', 'a')).toEqual(['a']);
+        expect(replaceEntry(['a', 'b', 'c'], same, 'c', 'a')).toEqual(['b', 'a']);
+    });
+
+    it('uses the key of the entries', () => {
+        const changes: ExtraTab = { key: 'c:all', kind: 'changes' };
+        expect(replaceEntry([browser('1'), changes], keyOf, 'b:1', browser('2')).map(keyOf)).toEqual(['b:2', 'c:all']);
+    });
+
+    it('does not change the list that it gets', () => {
+        const list = ['a', 'b'];
+        replaceEntry(list, same, 'a', 'c');
+        expect(list).toEqual(['a', 'b']);
     });
 });
 

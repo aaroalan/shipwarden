@@ -8,6 +8,12 @@ import { focusedTab, groupOf, leafOfTab, leaves, setGroup, type PaneLayout, type
  */
 export type TabKey = string;
 
+/**
+ * How a tab opens. "preview" puts the tab in the preview tab of the worktree when the setting is on: the next preview
+ * replaces it. "keep" opens a normal tab, and a preview tab of the same file or change becomes a normal tab.
+ */
+export type OpenMode = 'preview' | 'keep';
+
 /** A diff tab, a changes tab or a browser tab. */
 export type ExtraTab =
     | { key: TabKey; kind: 'diff'; pr: PullRequest; file: PullRequestFile; line?: number; nonce?: number }
@@ -106,6 +112,20 @@ export function isTabSelectAction(action: string): boolean {
 export function upsertTab(list: readonly ExtraTab[], tab: ExtraTab): ExtraTab[] {
     const index = list.findIndex(item => item.key === tab.key);
     return index === -1 ? [...list, tab] : list.map(item => (item.key === tab.key ? tab : item));
+}
+
+/**
+ * Puts `item` in the place of the entry with the key `oldKey`, and removes the old entry. Without the old entry, `item`
+ * goes at the end. Without `item`, only the old entry goes. The list never has two entries with the key of `item`.
+ * The preview tab uses it, so that the new tab gets the place of the old tab.
+ */
+export function replaceEntry<T>(list: readonly T[], keyOf: (entry: T) => string, oldKey: string | undefined, item: T | undefined): T[] {
+    const newKey = item === undefined ? undefined : keyOf(item);
+    const next = list.filter(entry => keyOf(entry) !== newKey);
+    const index = oldKey === undefined ? -1 : next.findIndex(entry => keyOf(entry) === oldKey);
+    if (index !== -1) next.splice(index, 1);
+    if (item !== undefined) next.splice(index === -1 ? next.length : index, 0, item);
+    return next;
 }
 
 /**

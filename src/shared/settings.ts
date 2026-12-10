@@ -106,6 +106,11 @@ export interface AppSettings {
      */
     experimentalAgentChat: boolean;
     /**
+     * When true, a single click on a file or a change opens it in the preview tab of the worktree. The next single
+     * click replaces the preview tab. A double click keeps the tab open.
+     */
+    previewTabs: boolean;
+    /**
      * True to run the ShipWarden MCP server. New Claude Code agents then get its tools (list_worktrees, get_overlaps,
      * ask_agent, get_task, and set_task_status). The default is on.
      */
@@ -275,6 +280,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     agents: [...DEFAULT_AGENTS],
     defaultAgentId: 'claude',
     experimentalAgentChat: false,
+    previewTabs: false,
     mcpServer: true,
     workerMaxDepth: DEFAULT_WORKER_MAX_DEPTH,
     cliAlias: DEFAULT_CLI_ALIAS_SETTINGS,
@@ -388,6 +394,7 @@ export function normalizeSettings(value: unknown): AppSettings {
         agents,
         defaultAgentId,
         experimentalAgentChat: raw.experimentalAgentChat === true,
+        previewTabs: raw.previewTabs === true,
         mcpServer: raw.mcpServer !== false,
         workerMaxDepth: normalizeWorkerMaxDepth(raw.workerMaxDepth),
         cliAlias: normalizeCliAlias(raw.cliAlias),

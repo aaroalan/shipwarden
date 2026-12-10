@@ -569,6 +569,19 @@ ShipWarden ignores it.
 - A new installation gets Claude Code, Codex, Gemini CLI and opencode. The page offers a "Built-in" button for each default
   agent that the list does not have, so an older installation can add Gemini CLI or opencode with one click.
 
+### Preview tabs
+
+- The setting `previewTabs` (default off) turns on the preview tab. `useWorkspaceTabs` keeps `previews[worktree]`: the
+  key of one file tab (`f:`) or one change tab (`c:<side>:<path>`). It is not in the saved layout.
+- `openFile` and `openExtra` take an `OpenMode`. A single click gives `preview`. A double click, Enter and all other
+  callers give `keep`. `replaceEntry` (`app/tabs.ts`) puts the new tab at the place of the old preview tab, in the
+  list of files, the list of other tabs, and the saved tab order.
+- A double click fires two clicks first. The second click finds the tab open, so it only selects it. No timer is
+  necessary.
+- An edit (dirty file), a split, a double click on the tab and a close end the preview. A dirty preview file is never
+  replaced.
+- The preview tab is view state, so it has no CLI command and no MCP tool.
+
 ### Split view
 
 - A tab can have splits, as in Ghostty: a tree of panes (`shared/panes.ts`). A split shows two parts side by side

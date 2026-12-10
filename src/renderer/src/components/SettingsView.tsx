@@ -267,6 +267,21 @@ export function SettingsView({ settings, mode, terminal, repos, section: section
                         )}
                         {current.id === 'appearance' && <EditorSettings onChange={externalEditor => onSave({ externalEditor })} onError={setStatus} />}
                         {current.id === 'appearance' && (
+                            <SettingsGroup title="Tabs" card>
+                                <SettingsRow
+                                    label="Open files in a preview tab"
+                                    description="A single click on a file in the explorer or on a change opens it in a preview tab. The title of the preview tab is in italics. The next single click replaces the preview tab. A double click or an edit keeps the tab open."
+                                    control={
+                                        <Switch
+                                            checked={settings.previewTabs}
+                                            title={settings.previewTabs ? 'On' : 'Off'}
+                                            onChange={previewTabs => onSave({ previewTabs }).catch(err => setStatus(errorText(err)))}
+                                        />
+                                    }
+                                />
+                            </SettingsGroup>
+                        )}
+                        {current.id === 'appearance' && (
                             <SettingsGroup title="Tips" description="Tips show the features of ShipWarden that are easy to miss." card>
                                 <SettingsRow
                                     label="Show tips"
