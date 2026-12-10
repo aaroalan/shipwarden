@@ -286,8 +286,8 @@ file.
 
 ### Preview tabs
 
-Turn on Settings › Appearance › Tabs › **Open files in a preview tab** to keep the tab strip short. The setting is off
-by default.
+The preview tab keeps the tab strip short. The setting is on by default. To turn it off, go to Settings › Appearance ›
+Tabs › **Open files in a preview tab**.
 
 - A single click on a file in the file explorer, or on a change in the Changes tab, opens it in the preview tab of the
   worktree. The title of the preview tab is in italics.

@@ -60,10 +60,10 @@ describe('normalizeSettings', () => {
         expect(normalizeSettings({ experimentalAgentChat: true }).experimentalAgentChat).toBe(true);
     });
 
-    it('turns off the preview tabs by default', () => {
-        expect(normalizeSettings({}).previewTabs).toBe(false);
-        expect(normalizeSettings({ previewTabs: 'yes' }).previewTabs).toBe(false);
-        expect(normalizeSettings({ previewTabs: true }).previewTabs).toBe(true);
+    it('turns on the preview tabs by default', () => {
+        expect(normalizeSettings({}).previewTabs).toBe(true);
+        expect(normalizeSettings({ previewTabs: 'yes' }).previewTabs).toBe(true);
+        expect(normalizeSettings({ previewTabs: false }).previewTabs).toBe(false);
     });
 
     it('keeps the onboarding state and leaves a missing state missing', () => {
