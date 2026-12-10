@@ -7395,6 +7395,78 @@ button:focus-visible,
     font-weight: 600;
 }
 
+/*
+ * The compact header, while the user scrolls the content of a tab. The back link, the title, and the actions stay.
+ * The title gets smaller and shows on one line. The meta line, the agent review notice, the summary strip, and the
+ * stack (the parts in .review-pr-more) close. The changes animate.
+ */
+.review-pr.condensed .review-pr-header {
+    padding-block: 8px;
+}
+
+.review-pr.condensed .review-back {
+    margin-bottom: 2px;
+}
+
+.review-pr.condensed .review-pr-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 0;
+    font-size: 15px;
+    white-space: nowrap;
+}
+
+.review-pr.condensed .review-pr-title-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.review-pr.condensed .review-pr-number,
+.review-pr.condensed .review-pr-host-link {
+    flex: none;
+    margin-left: 0;
+}
+
+/* The row of the grid goes from its full height (1fr) to 0 (0fr). The content then closes without a fixed height. */
+.review-pr-more {
+    display: grid;
+    grid-template-rows: 1fr;
+}
+
+/* flow-root keeps the top margins of the parts inside. The clip margin keeps the focus rings visible. */
+.review-pr-more-inner {
+    display: flow-root;
+    min-height: 0;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+}
+
+.review-pr.condensed .review-pr-more {
+    grid-template-rows: 0fr;
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .review-pr-header {
+        transition: padding 220ms ease;
+    }
+
+    .review-back,
+    .review-pr-title {
+        transition:
+            margin 220ms ease,
+            font-size 220ms ease;
+    }
+
+    .review-pr-more {
+        transition:
+            grid-template-rows 220ms ease,
+            opacity 160ms ease;
+    }
+}
+
 .pr-tabs {
     flex: none;
     display: flex;
