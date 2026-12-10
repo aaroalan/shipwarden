@@ -571,7 +571,7 @@ ShipWarden ignores it.
 
 ### Preview tabs
 
-- The setting `previewTabs` (default off) turns on the preview tab. `useWorkspaceTabs` keeps `previews[worktree]`: the
+- The setting `previewTabs` (default on) turns on the preview tab. `useWorkspaceTabs` keeps `previews[worktree]`: the
   key of one file tab (`f:`) or one change tab (`c:<side>:<path>`). It is not in the saved layout.
 - `openFile` and `openExtra` take an `OpenMode`. A single click gives `preview`. A double click, Enter and all other
   callers give `keep`. `replaceEntry` (`app/tabs.ts`) puts the new tab at the place of the old preview tab, in the
