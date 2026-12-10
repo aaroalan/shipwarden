@@ -3,6 +3,7 @@ import { findKeybind } from '@shared/keybinds';
 import { BACK_TAB, CTRL_V, isClearKey, isCtrlV, isImageOnlyPaste, isShiftTab } from '@shared/shortcuts';
 import type { TerminalSession, TerminalSettings } from '@shared/terminal';
 import { loadGhostty, prepareFonts } from './ghostty';
+import { DeviceAttributesResponder } from './device-attributes';
 import { fileLinkProvider } from './file-link-provider';
 import { HyperlinkFilter } from './hyperlinks';
 import { addLineSelection, scrollbackLength, selectCells, terminalRows } from './line-select';
@@ -53,6 +54,8 @@ interface Entry {
     links: HyperlinkFilter;
     /** True when the program must draw its screen again after the replay. See sendSize(). */
     redrawAfterReplay: boolean;
+    /** Answers the Device Attributes queries in the live output. See device-attributes.ts. */
+    queries: DeviceAttributesResponder;
 }
 
 /** A terminal that the pool makes now. */
@@ -103,6 +106,7 @@ export class TerminalPool {
             } else if (seq > entry.shownSeq) {
                 entry.shownSeq = seq;
                 this.write(entry, data);
+                this.answerQueries(entry, data);
             }
         });
     }
@@ -372,7 +376,8 @@ export class TerminalPool {
             pending: [],
             bindings: [],
             links: new HyperlinkFilter(),
-            redrawAfterReplay: false
+            redrawAfterReplay: false,
+            queries: new DeviceAttributesResponder()
         };
         // Register after routeLinkClicks: that function changes only the providers that the terminal has now.
         terminal.registerLinkProvider(fileLinkProvider(terminal, () => entry.session));
@@ -460,6 +465,7 @@ export class TerminalPool {
             if (seq > entry.shownSeq) {
                 entry.shownSeq = seq;
                 this.write(entry, data);
+                this.answerQueries(entry, data);
             }
         }
         entry.pending = [];
@@ -467,6 +473,17 @@ export class TerminalPool {
         // fitNow sends the size only when the terminal is visible. The first visible fit sends the correct size.
         this.fitNow(entry);
         return entry;
+    }
+
+    /**
+     * Sends the answers to the Device Attributes queries in live output to the PTY.
+     * Do not use this for the replay. The program that sent a query in old output does not wait for the answer now.
+     */
+    private answerQueries(entry: Entry, data: string): void {
+        const replies = entry.queries.answer(data);
+        if (replies.length > 0) {
+            this.api.write(entry.session.id, replies);
+        }
     }
 
     /**
