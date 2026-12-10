@@ -63,6 +63,7 @@ import { useTaskLinks } from '../app/task-links';
 import { isFindShortcut, openLogFind } from './log-find';
 import { findRequest as makeFindRequest, type FindRequest } from './selected-text';
 import { currentKeymap, useKeymap } from '../keyboard/keymap';
+import { useCondensedHeader } from './condensed-header';
 
 export type ReviewTab = 'overview' | 'commits' | 'checks' | 'files';
 
@@ -248,6 +249,8 @@ export function ReviewPullRequest({
     // The render writes the newest handlers. The key listener attaches one time.
     const headerKeys = useRef<HeaderKeys>({});
     useTick();
+    // The header becomes one line while the user scrolls the content of a tab.
+    const header = useCondensedHeader(`${tab}:${repo.owner}/${repo.name}#${pr?.number ?? ''}`);
     // The tab of the history entry stays when the user opens a different pull request without a tab.
     useEffect(() => {
         if (routeTab) setTab(routeTab);
@@ -445,7 +448,7 @@ export function ReviewPullRequest({
 
     if (!pr) {
         return (
-            <div className={`review-pr${tab === 'overview' ? ' overview' : ''}`}>
+            <div className={`review-pr${tab === 'overview' ? ' overview' : ''}`} ref={header.rootRef}>
                 <header className="review-pr-header">{back}</header>
                 {!error && loading ? <HelmLoader label="Loading the pull request" /> : <div className="review-placeholder panel-message">{error ?? ''}</div>}
             </div>
@@ -571,21 +574,28 @@ export function ReviewPullRequest({
     headerKeys.current = { openWorktree: worktreeAction?.disabled ? undefined : worktreeAction?.onSelect, openOnHost };
 
     return (
-        <div className={`review-pr${tab === 'overview' ? ' overview' : ''}`}>
-            <header className="review-pr-header">
+        <div className={`review-pr${tab === 'overview' ? ' overview' : ''}${header.condensed ? ' condensed' : ''}`} ref={header.rootRef}>
+            <header className="review-pr-header" ref={header.headerRef}>
                 <div className="review-pr-top">
                     <div className="review-pr-heading">
                         {back}
                         <h2 className="review-pr-title">
-                            <PullRequestTitle
-                                pr={pr}
-                                className="review-pr-title-text"
-                                onSave={title =>
-                                    changePullRequest(repo, pr, { kind: 'details', title })
-                                        .then(() => setTitleError(undefined))
-                                        .catch(error => setTitleError(errorText(error)))
-                                }
-                            />{' '}
+                            {/* The compact header shows the title on one line. The user edits the title in the full header. */}
+                            {header.condensed ? (
+                                <span className="review-pr-title-text" title={pr.title}>
+                                    {pr.title}
+                                </span>
+                            ) : (
+                                <PullRequestTitle
+                                    pr={pr}
+                                    className="review-pr-title-text"
+                                    onSave={title =>
+                                        changePullRequest(repo, pr, { kind: 'details', title })
+                                            .then(() => setTitleError(undefined))
+                                            .catch(error => setTitleError(errorText(error)))
+                                    }
+                                />
+                            )}{' '}
                             <span className="review-pr-number">#{pr.number}</span>
                             <IconButton
                                 size="sm"
@@ -632,61 +642,66 @@ export function ReviewPullRequest({
                         <RefreshButton size="lg" refreshing={loading} disabled={loading} onRefresh={onRefresh} />
                     </div>
                 </div>
-                <div className="review-pr-meta">
-                    <StateBadge pr={pr} />
-                    <ConflictBadge pr={pr} />
-                    <span className="review-pr-summary">
-                        <strong>{pr.author?.login ?? 'unknown'}</strong>{' '}
-                        {pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'wanted to merge' : 'wants to merge'} {pluralize(pr.commitCount, 'commit')}{' '}
-                        into <BaseBranch target={repo} pr={pr} /> from <BranchName name={pr.headRefName} />
-                        <span className="dot-separator">·</span>
-                        opened {timeAgo(pr.createdAt)}
-                        {syncedAt ? (
-                            <>
+                {/* The compact header hides these parts. inert keeps the focus out of them while they are hidden. */}
+                <div className="review-pr-more" inert={header.condensed}>
+                    <div className="review-pr-more-inner">
+                        <div className="review-pr-meta">
+                            <StateBadge pr={pr} />
+                            <ConflictBadge pr={pr} />
+                            <span className="review-pr-summary">
+                                <strong>{pr.author?.login ?? 'unknown'}</strong>{' '}
+                                {pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'wanted to merge' : 'wants to merge'}{' '}
+                                {pluralize(pr.commitCount, 'commit')} into <BaseBranch target={repo} pr={pr} /> from <BranchName name={pr.headRefName} />
                                 <span className="dot-separator">·</span>
-                                synced {timeAgo(new Date(syncedAt).toISOString())}
-                            </>
-                        ) : null}
-                    </span>
-                </div>
-                {agentReview?.status === 'running' && tab !== 'overview' && (
-                    <div className="agent-review-status running" role="status">
-                        <LoaderCircle size={13} className="spin" />
-                        <span>Agent review in progress</span>
-                        <Button variant="link" onClick={() => reviewStore.cancelAgentReview(repo, pr.number)}>
-                            Cancel
-                        </Button>
-                    </div>
-                )}
-                {agentReview && agentReview.status !== 'running' && (
-                    <div className={`agent-review-status ${agentReview.status}`}>
-                        {agentReview.status === 'done' && (
-                            <>
-                                <Bot size={13} strokeWidth={1.6} />
-                                <span>
-                                    {agentReview.agent} added {pluralize(agentReview.comments, 'pending comment')} and a summary to your review
-                                    {agentReview.notes ? ` (with ${pluralize(agentReview.notes, 'note')} that are not on a changed line)` : ''}. Accept or
-                                    remove each comment, then submit the review as yourself.
-                                </span>
-                                <Button variant="link" onClick={() => selectTab('files')}>
-                                    Show comments
+                                opened {timeAgo(pr.createdAt)}
+                                {syncedAt ? (
+                                    <>
+                                        <span className="dot-separator">·</span>
+                                        synced {timeAgo(new Date(syncedAt).toISOString())}
+                                    </>
+                                ) : null}
+                            </span>
+                        </div>
+                        {agentReview?.status === 'running' && tab !== 'overview' && (
+                            <div className="agent-review-status running" role="status">
+                                <LoaderCircle size={13} className="spin" />
+                                <span>Agent review in progress</span>
+                                <Button variant="link" onClick={() => reviewStore.cancelAgentReview(repo, pr.number)}>
+                                    Cancel
                                 </Button>
-                                <Button variant="link" onClick={() => selectTab('overview')}>
-                                    Show summary
-                                </Button>
-                                {clearAgentReview && (
-                                    <Button variant="link-danger" title={CLEAR_AGENT_REVIEW_TITLE} onClick={clearAgentReview}>
-                                        Clear
-                                    </Button>
-                                )}
-                            </>
+                            </div>
                         )}
-                        {agentReview.status === 'error' && <span className="agent-review-error">The agent review failed: {agentReview.error}</span>}
-                        <IconButton size="sm" icon={<X size={14} />} label="Close" onClick={() => reviewStore.dismissAgentReview(repo, pr.number)} />
+                        {agentReview && agentReview.status !== 'running' && (
+                            <div className={`agent-review-status ${agentReview.status}`}>
+                                {agentReview.status === 'done' && (
+                                    <>
+                                        <Bot size={13} strokeWidth={1.6} />
+                                        <span>
+                                            {agentReview.agent} added {pluralize(agentReview.comments, 'pending comment')} and a summary to your review
+                                            {agentReview.notes ? ` (with ${pluralize(agentReview.notes, 'note')} that are not on a changed line)` : ''}. Accept
+                                            or remove each comment, then submit the review as yourself.
+                                        </span>
+                                        <Button variant="link" onClick={() => selectTab('files')}>
+                                            Show comments
+                                        </Button>
+                                        <Button variant="link" onClick={() => selectTab('overview')}>
+                                            Show summary
+                                        </Button>
+                                        {clearAgentReview && (
+                                            <Button variant="link-danger" title={CLEAR_AGENT_REVIEW_TITLE} onClick={clearAgentReview}>
+                                                Clear
+                                            </Button>
+                                        )}
+                                    </>
+                                )}
+                                {agentReview.status === 'error' && <span className="agent-review-error">The agent review failed: {agentReview.error}</span>}
+                                <IconButton size="sm" icon={<X size={14} />} label="Close" onClick={() => reviewStore.dismissAgentReview(repo, pr.number)} />
+                            </div>
+                        )}
+                        <PullRequestSummary pr={pr} checks={checkCounts} onSelectTab={selectTab} />
+                        <PullRequestStack repo={repo} pr={pr} />
                     </div>
-                )}
-                <PullRequestSummary pr={pr} checks={checkCounts} onSelectTab={selectTab} />
-                <PullRequestStack repo={repo} pr={pr} />
+                </div>
             </header>
             {groupOpen && onOpenGroup && <AddToGroupDialog repo={repo} pr={pr} onClose={() => setGroupOpen(false)} onOpenGroup={onOpenGroup} />}
             {planOpen && onOpenPlan && projects && (
