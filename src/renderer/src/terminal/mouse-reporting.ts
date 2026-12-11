@@ -290,7 +290,7 @@ export class MouseReporter {
 
     /**
      * Returns true when a press with these modifier keys goes to the program: the program uses the mouse, and the user
-     * does not hold Shift or ⌘.
+     * does not hold Shift or ⌘. The terminal then shows the arrow cursor in place of the text cursor, as Ghostty does.
      */
     takesPress(keys: Pick<ModifierKeys, 'shiftKey' | 'metaKey'>): boolean {
         return !keys.shiftKey && !keys.metaKey && this.usesMouse();
@@ -435,8 +435,8 @@ export class MouseReporter {
 }
 
 /**
- * The class of the host while a press goes to the program. The canvas then does not get the mouse events
- * (pointer-events: none). The events go to the host and continue through the page.
+ * The class of the host while a press goes to the program. The CSS then shows the arrow cursor, and the canvas does
+ * not get the mouse events (pointer-events: none). The events then go to the host and continue through the page.
  */
 export const MOUSE_OWNED_CLASS = 'terminal-mouse-reporting';
 
